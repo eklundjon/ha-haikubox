@@ -256,3 +256,28 @@ async def test_last_bat_found_under_a_morning_of_birds(hass: HomeAssistant, even
 
     assert data["last_detection"]["species"] == "American Robin"
     assert data["last_bat_detection"]["species"] == "Bat"
+
+
+async def test_bird_new_species_excludes_bats_from_lifetime_count(
+    hass: HomeAssistant, events
+) -> None:
+    """Bird new_species events report bird-only lifetime_species_count, not bats."""
+    c = _coordinator(hass, bat_support=True)
+    await c._async_update_data()
+    # Baseline has 2 birds (American Robin, Northern Cardinal) + 3 bats.
+    assert c.lifetime_species_count == 2
+    assert len(c._seen_species) == 5
+
+    _DETECTIONS["detections"].append(
+        {"cn": "Barred Owl", "sn": "Strix varia", "spCode": "brdowl", "dt": _iso(5)}
+    )
+    try:
+        await c._async_update_data()
+    finally:
+        _DETECTIONS["detections"].pop()
+    await hass.async_block_till_done()
+
+    fired = [e for e in events if e["type"] == "new_species"]
+    assert [e["species"] for e in fired] == ["Barred Owl"]
+    assert fired[0]["classification"] == "bird"
+    assert fired[0]["lifetime_species_count"] == 3

@@ -816,7 +816,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._fire_event(
                 TRIGGER_NEW_SPECIES,
                 by_species[sp],
-                lifetime_species_count=len(self._seen_species),
+                lifetime_species_count=self.lifetime_species_count,
             )
 
         # unusual_visitor — a known species reappearing after a long absence.
