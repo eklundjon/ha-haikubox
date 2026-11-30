@@ -701,14 +701,19 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # ≤5-per-species recency sample, so daily *volume* and diversity must
         # come from /daily-count (the same source as the rarity baseline).
         # Today is a partial, still-accumulating calendar day; fetched fresh
-        # each poll. (See issue #44 re: daily_count's capped-feed undercount.)
+        # each poll. On a transient error, leave today_total / bat_today_total
+        # as None (unknown) rather than 0 — both sensors are TOTAL_INCREASING,
+        # and a bogus 0 mid-day would be treated by HA's recorder as a counter
+        # reset and double-count the day on recovery.
+        today_ok = True
         try:
             today_all = await self._fetch_daily_count(today.isoformat()) or {}
         except aiohttp.ClientError as err:
             _LOGGER.warning("Could not fetch today's daily count: %s", err)
             today_all = {}
+            today_ok = False
         today_species, today_bats = split_counts(today_all, self._is_bat)
-        today_total = sum(today_species.values())
+        today_total = sum(today_species.values()) if today_ok else None
 
         # Activity-vs-typical and new-species-momentum figures (store-only).
         metrics = self._compute_window_metrics(today)
@@ -773,7 +778,10 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # always present so turning it on needs no other change).
             "last_bird_detection": self._class_head(BIRD),
             "last_bat_detection": self._class_head(BAT),
-            "bat_today_total": sum(today_bats.values()) if self._bat_support else 0,
+            "bat_today_total": (
+                (sum(today_bats.values()) if today_ok else None)
+                if self._bat_support else 0
+            ),
             "bats_today": (
                 _ranked(self._with_links(self._build_bats_today(today_bats)))
                 if self._bat_support else []

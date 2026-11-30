@@ -192,3 +192,33 @@ async def test_base_class_attributes_dont_shadow_methods(hass: HomeAssistant) ->
         if inspect.isfunction(value)
     }
     assert methods & vars(coordinator).keys() == set()
+
+
+async def test_daily_count_error_returns_none_instead_of_zero(
+    hass: HomeAssistant,
+) -> None:
+    """A transient /daily-count failure must yield None (unknown), not 0, so
+    TOTAL_INCREASING sensors don't false-reset and double-count the day."""
+    c = make_coordinator(
+        hass, options={CONF_NOTABLE_RARITY_WEIGHT: 100}, _bat_support=True
+    )
+    _seed_history(c)
+
+    async def fake_detections(hours):
+        return _DETECTIONS
+
+    async def failing_today(date_str):
+        if date_str == _TODAY.isoformat():
+            raise aiohttp.ClientConnectionError("transient blip")
+        return c._daily_counts.get(date_str, {})
+
+    async def fake_box_tz():
+        return UTC
+
+    c._fetch_detections = fake_detections
+    c._fetch_daily_count = failing_today
+    c._async_box_tz = fake_box_tz
+
+    data = await c._async_update_data()
+    assert data["today_total"] is None
+    assert data["bat_today_total"] is None

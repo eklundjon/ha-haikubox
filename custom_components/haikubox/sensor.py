@@ -188,8 +188,8 @@ class HaikuboxBatCountSensor(_HaikuboxSensor):
         self._attr_unique_id = f"{serial}_bat_count_today"
 
     @property
-    def native_value(self) -> int:
-        return self.coordinator.data.get("bat_today_total", 0)
+    def native_value(self) -> int | None:
+        return self.coordinator.data.get("bat_today_total")
 
 
 class HaikuboxBatsTodaySensor(_HaikuboxSensor):
@@ -239,8 +239,8 @@ class HaikuboxDailyCountSensor(_HaikuboxSensor):
         self._attr_unique_id = f"{serial}_daily_count"
 
     @property
-    def native_value(self) -> int:
-        return self.coordinator.data.get("today_total", 0)
+    def native_value(self) -> int | None:
+        return self.coordinator.data.get("today_total")
 
 
 class HaikuboxDailyTopSpeciesSensor(_HaikuboxSensor):
