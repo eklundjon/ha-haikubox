@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+import pytest
 from homeassistant import config_entries
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -24,6 +25,8 @@ SERIAL = "100000003d7c9f2b"
 _DEVICE_INFO = "custom_components.haikubox.config_flow.async_get_device_info"
 _PATCH_SETUP = "custom_components.haikubox.async_setup"
 _PATCH_SETUP_ENTRY = "custom_components.haikubox.async_setup_entry"
+
+pytestmark = pytest.mark.usefixtures("skip_component_setup")
 
 
 async def test_user_flow_creates_entry(hass: HomeAssistant) -> None:

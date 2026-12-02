@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import inspect
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import aiohttp
 import pytest
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from multidict import CIMultiDict, CIMultiDictProxy
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -21,14 +23,23 @@ from yarl import URL
 from custom_components.haikubox.const import (
     CONF_NOTABLE_RARITY_WEIGHT,
     CONF_SERIAL,
+    CONF_WATCHED_SPECIES,
     DOMAIN,
+    EVENT_HAIKUBOX,
+    TRIGGER_NEW_SPECIES,
+    TRIGGER_WATCHED_SPECIES,
 )
 from custom_components.haikubox.coordinator import (
     _UPDATE_FAILED_TAKES_RETRY_AFTER,
     HaikuboxCoordinator,
 )
+from custom_components.haikubox.sensor import (
+    HaikuboxBatsTodaySensor,
+    HaikuboxDailyTopSpeciesSensor,
+    HaikuboxSpeciesDiversitySensor,
+)
 
-from .coordinator_helpers import make_coordinator
+from .coordinator_helpers import ENTRY_ID, make_coordinator
 
 _NOW = datetime.now(UTC)
 _TODAY = _NOW.date()
@@ -192,3 +203,140 @@ async def test_base_class_attributes_dont_shadow_methods(hass: HomeAssistant) ->
         if inspect.isfunction(value)
     }
     assert methods & vars(coordinator).keys() == set()
+
+
+async def test_daily_count_error_returns_none_instead_of_zero(
+    hass: HomeAssistant,
+) -> None:
+    """A transient /daily-count failure must yield None (unknown), not 0, so
+    TOTAL_INCREASING sensors don't false-reset and double-count the day."""
+    c = make_coordinator(
+        hass, options={CONF_NOTABLE_RARITY_WEIGHT: 100}, _bat_support=True
+    )
+    _seed_history(c)
+
+    async def fake_detections(hours):
+        return _DETECTIONS
+
+    async def failing_today(date_str):
+        if date_str == _TODAY.isoformat():
+            raise aiohttp.ClientConnectionError("transient blip")
+        return c._daily_counts.get(date_str, {})
+
+    async def fake_box_tz():
+        return UTC
+
+    c._fetch_detections = fake_detections
+    c._fetch_daily_count = failing_today
+    c._async_box_tz = fake_box_tz
+
+    data = await c._async_update_data()
+    assert data["today_total"] is None
+    assert data["bat_today_total"] is None
+    # Everything else built from today's counts is unknown too, not empty,
+    # so diversity, today's top species and bats today don't dip to 0.
+    assert data["today_species"] is None
+    assert data["daily_top_species"] is None
+    assert data["bats_today"] is None
+
+
+def test_today_sensors_unknown_when_daily_count_failed() -> None:
+    """The sensors built from today's counts report unknown on a failed fetch,
+    and keep an empty `detections` list so the cards still render."""
+    failed = SimpleNamespace(
+        data={"today_species": None, "daily_top_species": None, "bats_today": None}
+    )
+    diversity = HaikuboxSpeciesDiversitySensor(failed, "SERIAL")
+    assert diversity.native_value is None
+    assert diversity.extra_state_attributes == {}
+    for cls in (HaikuboxDailyTopSpeciesSensor, HaikuboxBatsTodaySensor):
+        sensor = cls(failed, "SERIAL")
+        assert sensor.native_value is None
+        assert sensor.extra_state_attributes == {"detections": []}
+
+    ok = SimpleNamespace(
+        data={"today_species": {"American Robin": 3, "Northern Cardinal": 3}}
+    )
+    diversity = HaikuboxSpeciesDiversitySensor(ok, "SERIAL")
+    assert diversity.native_value == 0.69
+    assert diversity.extra_state_attributes == {"richness": 2, "evenness": 1.0}
+
+
+async def test_audio_downloaded_before_events_fire(hass: HomeAssistant) -> None:
+    """In headline audio mode, clips for triggered events (new_species /
+    watched_species) are cached BEFORE events fire so event.data['audio_url']
+    is populated on fresh detections."""
+    serial = "TESTSERIAL"
+    entry = MockConfigEntry(
+        domain=DOMAIN, unique_id=serial, data={CONF_SERIAL: serial}, entry_id=ENTRY_ID
+    )
+    entry.add_to_hass(hass)
+    dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, serial)}
+    )
+    captured: list[dict] = []
+    hass.bus.async_listen(EVENT_HAIKUBOX, lambda e: captured.append(e.data))
+
+    class _FakeAudio:
+        def __init__(self) -> None:
+            self.cached: dict[str, str] = {}
+
+        def url_for(self, wav_url: str | None) -> str | None:
+            return self.cached.get(wav_url or "")
+
+        async def async_fetch(self, wav_url: str | None) -> str | None:
+            if wav_url:
+                url = f"/haikubox/cache/audio/{serial}/{wav_url.rsplit('/', 1)[-1]}"
+                self.cached[wav_url] = url
+                return url
+            return None
+
+        async def async_prune(self, max_age_days: int, max_clips: int) -> None:
+            return None
+
+    c = make_coordinator(
+        hass,
+        serial=serial,
+        options={
+            CONF_NOTABLE_RARITY_WEIGHT: 100,
+            CONF_WATCHED_SPECIES: ["Northern Cardinal"],
+        },
+    )
+    _seed_history(c)
+    c._seen_species = {"American Robin": "2026-01-01", "Northern Cardinal": "2026-01-01", "Barred Owl": "2026-01-01"}
+    c._prev_recent_species = set()
+    c._audio = _FakeAudio()
+    c._audio_enabled = True
+
+    robin_wav = "https://example.com/robin.flac"
+    cardinal_wav = "https://example.com/cardinal.flac"
+    wren_wav = "https://example.com/wren.flac"
+
+    async def fake_detections(hours):
+        return {
+            "detections": [
+                {"cn": "American Robin", "sn": "Turdus migratorius", "spCode": "amerob", "dt": _iso(5), "wav": robin_wav},
+                {"cn": "Northern Cardinal", "sn": "Cardinalis cardinalis", "spCode": "norcar", "dt": _iso(10), "wav": cardinal_wav},
+                {"cn": "Carolina Wren", "sn": "Thryothorus ludovicianus", "spCode": "carwre", "dt": _iso(12), "wav": wren_wav},
+                {"cn": "Barred Owl", "sn": "Strix varia", "spCode": "brdowl", "dt": _iso(300)},
+            ]
+        }
+
+    async def fake_daily_count(date_str):
+        return dict(_TODAY_COUNTS) if date_str == _TODAY.isoformat() else c._daily_counts.get(date_str, {})
+
+    async def fake_box_tz():
+        return UTC
+
+    c._fetch_detections = fake_detections
+    c._fetch_daily_count = fake_daily_count
+    c._async_box_tz = fake_box_tz
+
+    await c._async_update_data()
+    await hass.async_block_till_done()
+
+    by_type = {e["type"]: e for e in captured}
+    assert by_type[TRIGGER_NEW_SPECIES]["species"] == "Carolina Wren"
+    assert by_type[TRIGGER_NEW_SPECIES]["audio_url"] == f"/haikubox/cache/audio/{serial}/wren.flac"
+    assert by_type[TRIGGER_WATCHED_SPECIES]["species"] == "Northern Cardinal"
+    assert by_type[TRIGGER_WATCHED_SPECIES]["audio_url"] == f"/haikubox/cache/audio/{serial}/cardinal.flac"

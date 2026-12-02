@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -29,6 +30,8 @@ from custom_components.haikubox.const import (
 )
 
 SERIAL = "100000003d7c9f2b"
+
+pytestmark = pytest.mark.usefixtures("skip_component_setup")
 
 
 def _entry(hass: HomeAssistant, **options) -> MockConfigEntry:
