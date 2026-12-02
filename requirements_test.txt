@@ -21,4 +21,4 @@ aiofiles>=25.1.0
 
 # Linter — pinned so local and CI agree: CI's ruff job installs exactly this
 # pin. Config lives in pyproject.toml.
-ruff==0.17.4
+ruff==0.17.6
