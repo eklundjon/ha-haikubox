@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import inspect
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import aiohttp
 import pytest
@@ -31,6 +32,11 @@ from custom_components.haikubox.const import (
 from custom_components.haikubox.coordinator import (
     _UPDATE_FAILED_TAKES_RETRY_AFTER,
     HaikuboxCoordinator,
+)
+from custom_components.haikubox.sensor import (
+    HaikuboxBatsTodaySensor,
+    HaikuboxDailyTopSpeciesSensor,
+    HaikuboxSpeciesDiversitySensor,
 )
 
 from .coordinator_helpers import ENTRY_ID, make_coordinator
@@ -227,6 +233,33 @@ async def test_daily_count_error_returns_none_instead_of_zero(
     data = await c._async_update_data()
     assert data["today_total"] is None
     assert data["bat_today_total"] is None
+    # Everything else built from today's counts is unknown too, not empty,
+    # so diversity, today's top species and bats today don't dip to 0.
+    assert data["today_species"] is None
+    assert data["daily_top_species"] is None
+    assert data["bats_today"] is None
+
+
+def test_today_sensors_unknown_when_daily_count_failed() -> None:
+    """The sensors built from today's counts report unknown on a failed fetch,
+    and keep an empty `detections` list so the cards still render."""
+    failed = SimpleNamespace(
+        data={"today_species": None, "daily_top_species": None, "bats_today": None}
+    )
+    diversity = HaikuboxSpeciesDiversitySensor(failed, "SERIAL")
+    assert diversity.native_value is None
+    assert diversity.extra_state_attributes == {}
+    for cls in (HaikuboxDailyTopSpeciesSensor, HaikuboxBatsTodaySensor):
+        sensor = cls(failed, "SERIAL")
+        assert sensor.native_value is None
+        assert sensor.extra_state_attributes == {"detections": []}
+
+    ok = SimpleNamespace(
+        data={"today_species": {"American Robin": 3, "Northern Cardinal": 3}}
+    )
+    diversity = HaikuboxSpeciesDiversitySensor(ok, "SERIAL")
+    assert diversity.native_value == 0.69
+    assert diversity.extra_state_attributes == {"richness": 2, "evenness": 1.0}
 
 
 async def test_audio_downloaded_before_events_fire(hass: HomeAssistant) -> None:

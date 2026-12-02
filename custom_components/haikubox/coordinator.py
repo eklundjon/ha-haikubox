@@ -711,10 +711,12 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # ≤5-per-species recency sample, so daily *volume* and diversity must
         # come from /daily-count (the same source as the rarity baseline).
         # Today is a partial, still-accumulating calendar day; fetched fresh
-        # each poll. On a transient error, leave today_total / bat_today_total
-        # as None (unknown) rather than 0 — both sensors are TOTAL_INCREASING,
-        # and a bogus 0 mid-day would be treated by HA's recorder as a counter
-        # reset and double-count the day on recovery.
+        # each poll. On a transient error, everything built from today's
+        # counts is None (unknown) rather than 0 or empty: today_total and
+        # bat_today_total are TOTAL_INCREASING, so a bogus 0 mid-day would be
+        # treated by HA's recorder as a counter reset and double-count the day
+        # on recovery, and the diversity, top-species and bats-today sensors
+        # would dip to 0 for the poll.
         today_ok = True
         try:
             today_all = await self._fetch_daily_count(today.isoformat()) or {}
@@ -758,7 +760,10 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # extended-silence emptiness check and rarest's "seen today"
             # membership, both of which only need presence, not true counts.
             "detections_24h": daily_count,
-            "daily_top_species": _ranked(self._with_links(self._build_today_top(today_species))),  # true counts, today
+            "daily_top_species": (                           # true counts, today
+                _ranked(self._with_links(self._build_today_top(today_species)))
+                if today_ok else None
+            ),
             "notable_detections": notable_out,               # by notability; drains with 24h window
             # Sticky lifetime-history list (N most recently first-seen
             # species, newest first). Derived from _seen_species, not from
@@ -772,7 +777,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "rarest_species": _ranked(self._with_links(seven_day_rare)),       # by rarity
             "watched_species": _ranked(self._with_links(self._build_watched())),  # user watch-list, by recency
             "today_total": today_total,                       # true daily total (/daily-count)
-            "today_species": today_species,                   # true per-species map (diversity)
+            "today_species": today_species if today_ok else None,  # true per-species map (diversity)
             "typical_daily_count": typical_daily,             # mean active completed-day total
             "latest_day_total": latest_day_total,             # most recent completed day's total
             "latest_day_date": latest_day,                    # its date (ISO)
@@ -793,7 +798,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if self._bat_support else 0
             ),
             "bats_today": (
-                _ranked(self._with_links(self._build_bats_today(today_bats)))
+                (_ranked(self._with_links(self._build_bats_today(today_bats))) if today_ok else None)
                 if self._bat_support else []
             ),
         }

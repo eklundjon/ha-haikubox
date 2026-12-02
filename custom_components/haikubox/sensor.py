@@ -206,12 +206,13 @@ class HaikuboxBatsTodaySensor(_HaikuboxSensor):
         self._attr_unique_id = f"{serial}_bats_today"
 
     @property
-    def native_value(self) -> int:
-        return len(self.coordinator.data.get("bats_today", []))
+    def native_value(self) -> int | None:
+        bats = self.coordinator.data.get("bats_today", [])
+        return None if bats is None else len(bats)
 
     @property
     def extra_state_attributes(self) -> dict:
-        return {"detections": self.coordinator.data.get("bats_today", [])}
+        return {"detections": self.coordinator.data.get("bats_today") or []}
 
 
 class HaikuboxDailyCountSensor(_HaikuboxSensor):
@@ -258,12 +259,13 @@ class HaikuboxDailyTopSpeciesSensor(_HaikuboxSensor):
         self._attr_unique_id = f"{serial}_daily_top_species"
 
     @property
-    def native_value(self) -> int:
-        return len(self.coordinator.data.get("daily_top_species", []))
+    def native_value(self) -> int | None:
+        top = self.coordinator.data.get("daily_top_species", [])
+        return None if top is None else len(top)
 
     @property
     def extra_state_attributes(self) -> dict:
-        return {"detections": self.coordinator.data.get("daily_top_species", [])}
+        return {"detections": self.coordinator.data.get("daily_top_species") or []}
 
 
 class HaikuboxNotableSpeciesSensor(_HaikuboxSensor):
@@ -449,10 +451,12 @@ class HaikuboxSpeciesDiversitySensor(_HaikuboxSensor):
         super().__init__(coordinator, serial)
         self._attr_unique_id = f"{serial}_species_diversity"
 
-    def _shannon(self) -> tuple[float, int]:
-        counts = [
-            c for c in self.coordinator.data.get("today_species", {}).values() if c > 0
-        ]
+    def _shannon(self) -> tuple[float, int] | None:
+        """(H′, richness), or None when today's counts couldn't be fetched."""
+        today = self.coordinator.data.get("today_species", {})
+        if today is None:
+            return None
+        counts = [c for c in today.values() if c > 0]
         total = sum(counts)
         if total <= 0:
             return 0.0, 0
@@ -460,13 +464,16 @@ class HaikuboxSpeciesDiversitySensor(_HaikuboxSensor):
         return (h if h > 0 else 0.0), len(counts)  # normalise -0.0 → 0.0
 
     @property
-    def native_value(self) -> float:
-        h, _ = self._shannon()
-        return round(h, 2)
+    def native_value(self) -> float | None:
+        shannon = self._shannon()
+        return None if shannon is None else round(shannon[0], 2)
 
     @property
     def extra_state_attributes(self) -> dict:
-        h, richness = self._shannon()
+        shannon = self._shannon()
+        if shannon is None:
+            return {}
+        h, richness = shannon
         if richness > 1:
             evenness = round(h / math.log(richness), 2)
         else:
