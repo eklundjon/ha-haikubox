@@ -661,14 +661,10 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._update_last_by_class(bird_head + bat_events):
             await self._by_class_store.async_save(self._last_by_class)
 
-        # Fire automation events (new_species / unusual_visitor) for this
-        # poll's qualifying species, then advance the recent-window baseline.
-        self._fire_detection_events(detections, newly_seen, prior_last_seen)
-        if self._bat_support:
-            self._fire_bat_events(bat_recent, newly_seen_bats, bat_events, prior_bat)
-
         # Detection audio: download clips while their ~1h presigned URLs are
-        # fresh, then prune. ALWAYS cache the headline records (last + notable)
+        # fresh, then prune. This runs before the automation events below, so
+        # an event's audio_url finds its clip. ALWAYS cache the headline
+        # records (last bird + notable) and the birds that can fire an event
         # — a couple of clips/poll, gentle on Haikubox's API — kept for
         # HEADLINE_AUDIO_DAYS. With audio_cache_days > 0, ALSO cache the full
         # recent feed for that many days (power users; heavier download). The
@@ -685,9 +681,16 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     if ev.get("wav") and ev.get("classification") != BAT:
                         await self._audio.async_fetch(ev["wav"])
             else:
+                # Detection events only fire for a species recorded for the
+                # first time or one that just entered the recent window, so
+                # those are a small superset of this poll's event species.
+                entered = set(newly_seen)
+                if self._prev_recent_species is not None:
+                    entered |= {d["species"] for d in detections} - self._prev_recent_species
                 headline = {
-                    (poll_events[0].get("sp_code") if poll_events else None),
+                    (bird_head[0].get("sp_code") if bird_head else None),
                     (notable[0].get("sp_code") if notable else None),
+                    *(d.get("sp_code") for d in detections if d["species"] in entered),
                 }
                 for code in headline:
                     wav = self._latest_wav_by_species.get(code)
@@ -696,6 +699,13 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self._audio.async_prune(
                 max(HEADLINE_AUDIO_DAYS, full_days), MAX_AUDIO_CLIPS
             )
+
+        # Fire automation events (new_species / unusual_visitor /
+        # watched_species) for this poll's qualifying species, then advance
+        # the recent-window baseline.
+        self._fire_detection_events(detections, newly_seen, prior_last_seen)
+        if self._bat_support:
+            self._fire_bat_events(bat_recent, newly_seen_bats, bat_events, prior_bat)
 
         # Today's TRUE per-species counts. The /detections feed is only a
         # ≤5-per-species recency sample, so daily *volume* and diversity must

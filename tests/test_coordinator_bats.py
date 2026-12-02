@@ -281,3 +281,58 @@ async def test_bird_new_species_excludes_bats_from_lifetime_count(
     assert [e["species"] for e in fired] == ["Barred Owl"]
     assert fired[0]["classification"] == "bird"
     assert fired[0]["lifetime_species_count"] == 3
+
+
+async def test_headline_audio_caches_last_bird_when_bat_is_newest(
+    hass: HomeAssistant, events
+) -> None:
+    """In headline audio mode, a newer bat in poll_events[0] must not skip the
+    newest bird's clip.
+
+    The rarer cardinal is notable[0], so only the last-bird slot can fetch the
+    robin. Both birds are already seen and already in the recent window, so
+    neither can fire a detection event (whose species are fetched too).
+    """
+    class _FakeAudio:
+        def __init__(self) -> None:
+            self.fetched: list[str] = []
+
+        def url_for(self, wav_url: str | None) -> str | None:
+            return f"/haikubox/cache/audio/{SERIAL}/clip.flac" if wav_url in self.fetched else None
+
+        async def async_fetch(self, wav_url: str | None) -> str | None:
+            if wav_url:
+                self.fetched.append(wav_url)
+                return self.url_for(wav_url)
+            return None
+
+        async def async_prune(self, max_age_days: int, max_clips: int) -> None:
+            return None
+
+    c = _coordinator(hass, bat_support=True)
+    audio = _FakeAudio()
+    c._audio = audio
+    c._audio_enabled = True
+
+    c._seen_species = {"American Robin": "2026-01-01", "Northern Cardinal": "2026-01-01"}
+    c._prev_recent_species = {"American Robin", "Northern Cardinal"}
+
+    robin_wav = "https://example.com/robin.flac?sig=1"
+    cardinal_wav = "https://example.com/cardinal.flac?sig=1"
+    payload = {
+        "detections": [
+            {"cn": "Fringed Myotis", "sn": "Myotis thysanodes", "spCode": "MYOTHY", "dt": _iso(5)},
+            {"cn": "American Robin", "sn": "Turdus migratorius", "spCode": "amerob", "dt": _iso(10), "wav": robin_wav},
+            {"cn": "Northern Cardinal", "sn": "Cardinalis cardinalis", "spCode": "norcar", "dt": _iso(20), "wav": cardinal_wav},
+        ]
+    }
+
+    async def fake_det(hours):
+        return payload
+
+    c._fetch_detections = fake_det
+    data = await c._async_update_data()
+
+    assert data["notable_detection"]["species"] == "Northern Cardinal"
+    assert sorted(audio.fetched) == [cardinal_wav, robin_wav]
+    assert data["last_bird_detection"]["audio_url"] == f"/haikubox/cache/audio/{SERIAL}/clip.flac"
