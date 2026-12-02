@@ -661,14 +661,10 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._update_last_by_class(bird_head + bat_events):
             await self._by_class_store.async_save(self._last_by_class)
 
-        # Fire automation events (new_species / unusual_visitor) for this
-        # poll's qualifying species, then advance the recent-window baseline.
-        self._fire_detection_events(detections, newly_seen, prior_last_seen)
-        if self._bat_support:
-            self._fire_bat_events(bat_recent, newly_seen_bats, bat_events, prior_bat)
-
         # Detection audio: download clips while their ~1h presigned URLs are
-        # fresh, then prune. ALWAYS cache the headline records (last + notable)
+        # fresh, then prune. This runs before the automation events below, so
+        # an event's audio_url finds its clip. ALWAYS cache the headline
+        # records (last bird + notable) and the birds that can fire an event
         # — a couple of clips/poll, gentle on Haikubox's API — kept for
         # HEADLINE_AUDIO_DAYS. With audio_cache_days > 0, ALSO cache the full
         # recent feed for that many days (power users; heavier download). The
@@ -685,9 +681,16 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     if ev.get("wav") and ev.get("classification") != BAT:
                         await self._audio.async_fetch(ev["wav"])
             else:
+                # Detection events only fire for a species recorded for the
+                # first time or one that just entered the recent window, so
+                # those are a small superset of this poll's event species.
+                entered = set(newly_seen)
+                if self._prev_recent_species is not None:
+                    entered |= {d["species"] for d in detections} - self._prev_recent_species
                 headline = {
-                    (poll_events[0].get("sp_code") if poll_events else None),
+                    (bird_head[0].get("sp_code") if bird_head else None),
                     (notable[0].get("sp_code") if notable else None),
+                    *(d.get("sp_code") for d in detections if d["species"] in entered),
                 }
                 for code in headline:
                     wav = self._latest_wav_by_species.get(code)
@@ -697,18 +700,32 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 max(HEADLINE_AUDIO_DAYS, full_days), MAX_AUDIO_CLIPS
             )
 
+        # Fire automation events (new_species / unusual_visitor /
+        # watched_species) for this poll's qualifying species, then advance
+        # the recent-window baseline.
+        self._fire_detection_events(detections, newly_seen, prior_last_seen)
+        if self._bat_support:
+            self._fire_bat_events(bat_recent, newly_seen_bats, bat_events, prior_bat)
+
         # Today's TRUE per-species counts. The /detections feed is only a
         # ≤5-per-species recency sample, so daily *volume* and diversity must
         # come from /daily-count (the same source as the rarity baseline).
         # Today is a partial, still-accumulating calendar day; fetched fresh
-        # each poll. (See issue #44 re: daily_count's capped-feed undercount.)
+        # each poll. On a transient error, everything built from today's
+        # counts is None (unknown) rather than 0 or empty: today_total and
+        # bat_today_total are TOTAL_INCREASING, so a bogus 0 mid-day would be
+        # treated by HA's recorder as a counter reset and double-count the day
+        # on recovery, and the diversity, top-species and bats-today sensors
+        # would dip to 0 for the poll.
+        today_ok = True
         try:
             today_all = await self._fetch_daily_count(today.isoformat()) or {}
         except aiohttp.ClientError as err:
             _LOGGER.warning("Could not fetch today's daily count: %s", err)
             today_all = {}
+            today_ok = False
         today_species, today_bats = split_counts(today_all, self._is_bat)
-        today_total = sum(today_species.values())
+        today_total = sum(today_species.values()) if today_ok else None
 
         # Activity-vs-typical and new-species-momentum figures (store-only).
         metrics = self._compute_window_metrics(today)
@@ -743,7 +760,10 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # extended-silence emptiness check and rarest's "seen today"
             # membership, both of which only need presence, not true counts.
             "detections_24h": daily_count,
-            "daily_top_species": _ranked(self._with_links(self._build_today_top(today_species))),  # true counts, today
+            "daily_top_species": (                           # true counts, today
+                _ranked(self._with_links(self._build_today_top(today_species)))
+                if today_ok else None
+            ),
             "notable_detections": notable_out,               # by notability; drains with 24h window
             # Sticky lifetime-history list (N most recently first-seen
             # species, newest first). Derived from _seen_species, not from
@@ -757,7 +777,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "rarest_species": _ranked(self._with_links(seven_day_rare)),       # by rarity
             "watched_species": _ranked(self._with_links(self._build_watched())),  # user watch-list, by recency
             "today_total": today_total,                       # true daily total (/daily-count)
-            "today_species": today_species,                   # true per-species map (diversity)
+            "today_species": today_species if today_ok else None,  # true per-species map (diversity)
             "typical_daily_count": typical_daily,             # mean active completed-day total
             "latest_day_total": latest_day_total,             # most recent completed day's total
             "latest_day_date": latest_day,                    # its date (ISO)
@@ -773,9 +793,12 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # always present so turning it on needs no other change).
             "last_bird_detection": self._class_head(BIRD),
             "last_bat_detection": self._class_head(BAT),
-            "bat_today_total": sum(today_bats.values()) if self._bat_support else 0,
+            "bat_today_total": (
+                (sum(today_bats.values()) if today_ok else None)
+                if self._bat_support else 0
+            ),
             "bats_today": (
-                _ranked(self._with_links(self._build_bats_today(today_bats)))
+                (_ranked(self._with_links(self._build_bats_today(today_bats))) if today_ok else None)
                 if self._bat_support else []
             ),
         }
@@ -808,7 +831,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._fire_event(
                 TRIGGER_NEW_SPECIES,
                 by_species[sp],
-                lifetime_species_count=len(self._seen_species),
+                lifetime_species_count=self.lifetime_species_count,
             )
 
         # unusual_visitor — a known species reappearing after a long absence.

@@ -31,13 +31,26 @@ async def test_diagnostics_redacts_every_serial_bearing_field(
         last_update_success=True,
         baseline_species_count=42,
         lifetime_species_count=87,
-        data={"recent_detections": []},
+        data={
+            "recent_detections": [],
+            "last_detection": {
+                "species": "American Robin",
+                "audio_url": f"/haikubox/cache/audio/{SERIAL}/abc123.flac",
+            },
+            "recent_events": [
+                {
+                    "species": "American Robin",
+                    "audio_url": f"/haikubox/cache/audio/{SERIAL.upper()}/abc123.flac",
+                }
+            ],
+        },
     )
 
     diag = await async_get_config_entry_diagnostics(hass, entry)
 
-    # The serial must not survive anywhere in the dump.
-    assert SERIAL not in json.dumps(diag, default=str)
+    # The serial must not survive anywhere in the dump (case-insensitive).
+    dumped = json.dumps(diag, default=str)
+    assert SERIAL.lower() not in dumped.lower()
     e = diag["entry"]
     assert e["data"][CONF_SERIAL] == "**REDACTED**"
     assert e["data"][CONF_DEVICE_NAME] == "**REDACTED**"
@@ -46,7 +59,31 @@ async def test_diagnostics_redacts_every_serial_bearing_field(
     # Non-sensitive options pass through.
     assert e["options"] == {"audio_enabled": True}
 
-    # Coordinator summary + data are included.
+    # Coordinator summary + data are included, with embedded serial scrubbed.
     assert diag["coordinator"]["baseline_species_count"] == 42
     assert diag["coordinator"]["lifetime_species_count"] == 87
-    assert diag["data"] == {"recent_detections": []}
+    assert (
+        diag["data"]["last_detection"]["audio_url"]
+        == "/haikubox/cache/audio/**REDACTED**/abc123.flac"
+    )
+    assert (
+        diag["data"]["recent_events"][0]["audio_url"]
+        == "/haikubox/cache/audio/**REDACTED**/abc123.flac"
+    )
+
+
+async def test_diagnostics_handles_unloaded_entry(hass: HomeAssistant) -> None:
+    """Downloading diagnostics before runtime_data exists must not crash."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=SERIAL,
+        title=f"Haikubox {SERIAL}",
+        data={CONF_SERIAL: SERIAL, CONF_DEVICE_NAME: f"Haikubox {SERIAL}"},
+    )
+    entry.add_to_hass(hass)
+
+    diag = await async_get_config_entry_diagnostics(hass, entry)
+
+    assert SERIAL not in json.dumps(diag, default=str)
+    assert diag["coordinator"] is None
+    assert diag["data"] is None
