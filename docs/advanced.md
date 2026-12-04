@@ -22,7 +22,7 @@ See [automations.md](automations.md) for the triggers.
 
 ## Audio
 
-"Play the call" is off by default. When it's on, the integration downloads recent detection recordings to `config/haikubox/audio/`, turns up the quiet ones, and serves them locally, so the cards get a play button. (Haikubox's own clip links expire after about an hour, which is why they're copied.) It needs ffmpeg, which comes with Home Assistant.
+"Play the call" is off by default. When it's on, the integration downloads recent detection recordings to `config/.haikubox_cache/audio/`, turns up the quiet ones, and serves them locally, so the cards get a play button. (Haikubox's own clip links expire after about an hour, which is why they're copied.) It needs ffmpeg, which comes with Home Assistant.
 
 | Option | Default | Range | What it does |
 | --- | --- | --- | --- |

@@ -346,7 +346,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         Called from async_remove_entry when the integration entry is removed.
         Store.async_remove() no-ops if a file is already gone. The shared image
-        cache under config/haikubox/ is NOT touched here — it's keyed by
+        cache under config/.haikubox_cache/ is NOT touched here — it's keyed by
         species code, not serial, so it's cleaned up only when the last box
         goes away (see __init__.async_remove_entry)."""
         for suffix in (*_STORE_SUFFIXES, *_LEGACY_STORE_SUFFIXES):

@@ -36,7 +36,7 @@ graph TB
         API["api.haikubox.com"]
         S3["haikubox-images S3"]
         HAStore["HA .storage/<br/>7 JSON files"]
-        WWW["config/haikubox/<br/>cached photos + audio"]
+        WWW["config/.haikubox_cache/<br/>cached photos + audio"]
     end
 
     ConfigFlow -- "validates serial (api.py)" --> API
@@ -191,7 +191,7 @@ Each file is only written when its data changes, tracked with a dirty flag. The 
 
 ### 3. Photos and audio on disk
 
-Photos are saved as `/config/haikubox/<sp_code>.jpeg`, and audio clips under `audio/<serial>/` in the same folder. The integration serves that folder itself at `/haikubox/cache/`. The path is registered in `async_setup` after the folder is created, so it works on a new install without HA's `/local` (which only exists if `config/www` was there at startup). `ImageCache` reads the folder once at startup into an in-memory `_cached` set, so lookups after that don't touch the disk.
+Photos are saved as `/config/.haikubox_cache/<sp_code>.jpeg`, and audio clips under `audio/<serial>/` in the same folder. The integration serves that folder itself at `/haikubox/cache/`. The path is registered in `async_setup` after the folder is created, so it works on a new install without HA's `/local` (which only exists if `config/www` was there at startup). `ImageCache` reads the folder once at startup into an in-memory `_cached` set, so lookups after that don't touch the disk.
 
 ## Lifecycle
 
@@ -263,7 +263,7 @@ It's safe to run every time. If the old ID isn't there (a new install, or alread
 
 `daily_species` was removed in 0.4 and can't be migrated. Users are left with an orphaned entity they can delete.
 
-The other migrations in `__init__.py` move the photo cache out of `config/www/haikubox` (older versions kept it there) and move 0.7's flat audio cache into per-serial folders.
+The other migrations in `__init__.py` move 0.7's flat audio cache into per-serial folders, and move the cache to `config/.haikubox_cache` from its two older homes: `config/www/haikubox` (served through `/local`) and `config/haikubox` (up to 1.0.0). The second name was one a user might pick for a folder of their own, which is a problem since removing the last box deletes the cache folder outright. Only what the cache writes is moved (`*.jpeg` and the `audio` tree), so anything else in an old folder stays put, and so does the folder.
 
 ### Minimum HA version
 

@@ -44,7 +44,7 @@ sequenceDiagram
     loop For each new sp_code seen
         Coord->>S3: GET sp_code.jpeg
         S3-->>Coord: JPEG bytes
-        Coord->>Store: write to /config/haikubox
+        Coord->>Store: write to /config/.haikubox_cache
     end
 
     Coord->>Store: persist any changed lookup or store
@@ -139,7 +139,7 @@ Each species is downloaded once:
 
 1. For each detection, the coordinator calls `ImageCache.async_fetch(sp_code)`.
 2. If the code is already in the in-memory `_cached` set, the local URL comes back without a request.
-3. Otherwise the JPEG is downloaded, written to `/config/haikubox/<sp_code>.jpeg` with `aiofiles`, and added to `_cached`.
+3. Otherwise the JPEG is downloaded, written to `/config/.haikubox_cache/<sp_code>.jpeg` with `aiofiles`, and added to `_cached`.
 4. `image_url` becomes `/haikubox/cache/<sp_code>.jpeg`. That path is served by the integration itself (registered in `async_setup`, after creating the folder), so it works offline and doesn't depend on HA's `/local`.
 
 If the download fails, `async_fetch` returns the S3 URL instead. The card can still show the photo, and the next poll tries to save it again. `url_for(sp_code)`, used by `_build_today_top` and `_build_baseline_top`, does the same thing without downloading.
