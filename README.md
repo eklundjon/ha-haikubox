@@ -112,6 +112,31 @@ entities:
 | How the code is organized | [docs/architecture.md](https://github.com/eklundjon/ha-haikubox/blob/main/docs/architecture.md) |
 | Development setup, tests, CI, releases | [docs/contributing.md](https://github.com/eklundjon/ha-haikubox/blob/main/docs/contributing.md) |
 
+## Troubleshooting
+
+See [docs/troubleshooting.md](https://github.com/eklundjon/ha-haikubox/blob/main/docs/troubleshooting.md) for setup errors, sensors that are empty or `unknown`, cards that don't load, and how to file a bug report with diagnostics and debug logs.
+
+## Known limitations
+
+- **Polling, not push.** The integration asks Haikubox for new detections every 10 minutes by default (5 to 60 in the options), so a detection can take that long to show up.
+- **Shared boxes only.** The public Haikubox API can't see a box with sharing turned off, even your own.
+- **Gaps stay gaps.** Haikubox has no detections for the time a box was offline, and doesn't get them later when it reconnects. Those days stay empty in the counts and in the long-term history.
+- **Individual detections are a sample.** Haikubox returns at most five detections per species, so per-detection lists like `last_detection` are a sample. Daily and yearly counts come from Haikubox's full daily counts.
+- **Bats have no play button.** Their recordings are ultrasonic and would need processing to be audible.
+
+## Removing the integration
+
+1. Go to **Settings → Devices & services → Haikubox** and delete each box's entry (**⋮ → Delete**).
+2. Remove the integration's files: open Haikubox in the Marketplace (or HACS), remove it, and restart Home Assistant.
+
+Deleting a box removes its device and sensors, its saved state (`config/.storage/haikubox.<serial>.*`) and its saved call recordings. Deleting the last box also removes the photo cache (`config/.haikubox_cache`) and the cards' dashboard resources.
+
+What stays:
+
+- The long-term statistics (`haikubox:box_<serial>_daily_detections` and `_daily_species`) stay in the recorder database. The integration doesn't delete them.
+- Dashboard cards that use `custom:haikubox-bird-card` or `custom:haikubox-bird-list-card` show an error until you take them off the dashboard.
+- Blueprints you imported, and automations made from them.
+
 ## Attribution & data licensing
 
 **Haikubox data and photos.** Detections, species counts and bird photos come from the Haikubox API, which is powered by [BirdNET](https://birdnet.cornell.edu/). Haikubox licenses that data under **Creative Commons Attribution-NonCommercial-ShareAlike 4.0 (CC BY-NC-SA 4.0)**. If you use it for research, please cite BirdNET:

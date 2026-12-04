@@ -44,7 +44,7 @@ class AudioCache:
     With ffmpeg, each clip is normalized and stored as AAC (`<cid>.m4a`). The
     normalizing gain lifts the noise floor along with the call, and FLAC can't
     compress noise: a normalized FLAC came out 5-6x the size of the raw clip
-    (about 1.6 MB for an older box's 30 s clips), where AAC at 64 kbps is about
+    (about 1.6 MB for the 30 s clips some boxes send), where AAC at 64 kbps is about
     a sixth of that. AAC also plays in iOS notifications, which FLAC doesn't.
     Without ffmpeg (or if encoding fails) the raw FLAC is kept as `<cid>.flac`.
     Older versions stored normalized FLAC; async_convert_legacy re-encodes

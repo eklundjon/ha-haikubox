@@ -1,0 +1,64 @@
+name: Bug report
+description: Something in the Haikubox integration or its cards doesn't work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before filing, check [troubleshooting.md](https://github.com/eklundjon/ha-haikubox/blob/main/docs/troubleshooting.md): it covers most setup and card problems.
+  - type: input
+    id: ha_version
+    attributes:
+      label: Home Assistant version
+      description: Settings → About.
+      placeholder: "2026.12.0"
+    validations:
+      required: true
+  - type: input
+    id: integration_version
+    attributes:
+      label: Integration version
+      description: Settings → Devices & services → Haikubox.
+      placeholder: "1.1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: box
+    attributes:
+      label: Haikubox serial length
+      description: The serial is the end of your box's public URL (birds.haikubox.com/listen/<serial>). Its length tells the known models apart.
+      options:
+        - 16 characters (e.g. 100000003d7c9f2b)
+        - 12 characters
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: what_happened
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to reproduce it
+      description: Steps, the card YAML, or the automation, whatever applies.
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: >
+        On the Haikubox device page, choose ⋮ → Download diagnostics, and drag the
+        file here. The serial number is removed, so it's safe to attach.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Debug logs
+      description: >
+        Settings → Devices & services → Haikubox → ⋮ → Enable debug logging, reproduce
+        the problem, then Disable debug logging to download the log. Paste the
+        relevant part, or drag the file here.
