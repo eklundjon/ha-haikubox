@@ -82,7 +82,6 @@ class HaikuboxRecentDetectionsSensor(_HaikuboxSensor):
     """Number of species detected in the past hour."""
 
     _attr_translation_key = "recent_detections"
-    _attr_icon = "mdi:chart-bar"
     _attr_native_unit_of_measurement = "species"
     _attr_state_class = SensorStateClass.MEASUREMENT
 
@@ -107,7 +106,6 @@ class HaikuboxLastDetectionSensor(_HaikuboxSensor):
     restarts and outages instead of draining when the live feed empties (#62)."""
 
     _attr_translation_key = "last_detection"
-    _attr_icon = "mdi:bird"
 
     def __init__(self, coordinator: HaikuboxCoordinator, serial: str) -> None:
         super().__init__(coordinator, serial)
@@ -163,7 +161,6 @@ class HaikuboxLastBatDetectionSensor(HaikuboxLastBirdDetectionSensor):
     """The most recent bat (bat support only)."""
 
     _attr_translation_key = "last_bat_detection"
-    _attr_icon = "mdi:bat"
 
     def __init__(self, coordinator: HaikuboxCoordinator, serial: str) -> None:
         super().__init__(coordinator, serial)
@@ -179,7 +176,6 @@ class HaikuboxBatCountSensor(_HaikuboxSensor):
     midnight (bat support only)."""
 
     _attr_translation_key = "bat_count_today"
-    _attr_icon = "mdi:bat"
     _attr_native_unit_of_measurement = "detections"
     _attr_state_class = SensorStateClass.TOTAL_INCREASING
 
@@ -197,7 +193,6 @@ class HaikuboxBatsTodaySensor(_HaikuboxSensor):
     species (today)", and the sensor for a bat list card (bat support only)."""
 
     _attr_translation_key = "bats_today"
-    _attr_icon = "mdi:bat"
     _attr_native_unit_of_measurement = "species"
     _attr_state_class = SensorStateClass.MEASUREMENT
 
@@ -226,7 +221,6 @@ class HaikuboxDailyCountSensor(_HaikuboxSensor):
     """
 
     _attr_translation_key = "daily_count"
-    _attr_icon = "mdi:counter"
     _attr_native_unit_of_measurement = "detections"
     # A running daily total that climbs through the day and resets to ~0 at the
     # box's local midnight — i.e. a resetting counter, so TOTAL_INCREASING (not
@@ -250,7 +244,6 @@ class HaikuboxDailyTopSpeciesSensor(_HaikuboxSensor):
     "Top species (today)"."""
 
     _attr_translation_key = "daily_top_species"
-    _attr_icon = "mdi:chart-bar"
     _attr_native_unit_of_measurement = "species"
     _attr_state_class = SensorStateClass.MEASUREMENT
 
@@ -280,7 +273,6 @@ class HaikuboxNotableSpeciesSensor(_HaikuboxSensor):
     """
 
     _attr_translation_key = "notable_species"
-    _attr_icon = "mdi:bird-off"
 
     def __init__(self, coordinator: HaikuboxCoordinator, serial: str) -> None:
         super().__init__(coordinator, serial)
@@ -324,7 +316,6 @@ class HaikuboxNewSpeciesSensor(_HaikuboxSensor):
     """
 
     _attr_translation_key = "new_species"
-    _attr_icon = "mdi:new-box"
 
     def __init__(self, coordinator: HaikuboxCoordinator, serial: str) -> None:
         super().__init__(coordinator, serial)
@@ -370,7 +361,6 @@ class HaikuboxYearlyTopSpeciesSensor(_HaikuboxSensor):
     "Top species (last 12 months)".)"""
 
     _attr_translation_key = "yearly_top_species"
-    _attr_icon = "mdi:chart-bar"
     _attr_native_unit_of_measurement = "species"
     _attr_state_class = SensorStateClass.MEASUREMENT
 
@@ -391,7 +381,6 @@ class HaikuboxRarestSpeciesSensor(_HaikuboxSensor):
     """Rarest species over the rolling 7-day window (highest rarity score)."""
 
     _attr_translation_key = "rarest_species"
-    _attr_icon = "mdi:chart-bar"
     _attr_native_unit_of_measurement = "species"
     _attr_state_class = SensorStateClass.MEASUREMENT
 
@@ -419,7 +408,6 @@ class HaikuboxLifetimeSpeciesSensor(_HaikuboxSensor):
     """
 
     _attr_translation_key = "lifetime_species"
-    _attr_icon = "mdi:binoculars"
     _attr_native_unit_of_measurement = "species"
     _attr_state_class = SensorStateClass.MEASUREMENT
 
@@ -444,7 +432,6 @@ class HaikuboxSpeciesDiversitySensor(_HaikuboxSensor):
     """
 
     _attr_translation_key = "species_diversity"
-    _attr_icon = "mdi:sprout"
     _attr_state_class = SensorStateClass.MEASUREMENT
 
     def __init__(self, coordinator: HaikuboxCoordinator, serial: str) -> None:
@@ -492,7 +479,6 @@ class HaikuboxActivitySensor(_HaikuboxSensor):
     """
 
     _attr_translation_key = "activity_level"
-    _attr_icon = "mdi:speedometer"
     _attr_state_class = SensorStateClass.MEASUREMENT
 
     def __init__(self, coordinator: HaikuboxCoordinator, serial: str) -> None:
@@ -527,7 +513,6 @@ class HaikuboxNewSpeciesMomentumSensor(_HaikuboxSensor):
     """
 
     _attr_translation_key = "new_species_window"
-    _attr_icon = "mdi:trending-up"
     _attr_native_unit_of_measurement = "species"
     _attr_state_class = SensorStateClass.MEASUREMENT
 
@@ -556,7 +541,6 @@ class HaikuboxHistoryDepthSensor(_HaikuboxSensor):
     """
 
     _attr_translation_key = "history_start"
-    _attr_icon = "mdi:history"
     _attr_device_class = SensorDeviceClass.TIMESTAMP
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
@@ -604,7 +588,6 @@ class HaikuboxWatchedSpeciesSensor(_HaikuboxSensor):
     """
 
     _attr_translation_key = "watched_species"
-    _attr_icon = "mdi:star"
     _attr_native_unit_of_measurement = "species"
     _attr_state_class = SensorStateClass.MEASUREMENT
 
