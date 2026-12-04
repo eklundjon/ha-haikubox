@@ -71,7 +71,7 @@ If a dashboard was open while you upgraded the integration, cards may switch to 
 
 ## The audio cache shrinks after an upgrade
 
-Versions up to 1.0.0 saved call recordings as normalized FLAC. Turning up a quiet clip turns up its background hiss too, and FLAC can't compress hiss, so each clip took about 350 KB (3-second clips) or 1.6 MB (the 30-second clips older boxes send). Newer versions save AAC (`.m4a`) instead, about a sixth of the size. After the upgrade, the integration converts the clips it already has in the background, one at a time, so the cache in `config/.haikubox_cache/audio/` shrinks over the next few minutes (about 1,500 clips took 8 minutes on a Mac; a Raspberry Pi is slower). Each clip keeps its age, so it's deleted when it would have been anyway. Clips that haven't been converted yet keep playing in the meantime.
+Versions up to 1.0.0 saved call recordings as normalized FLAC. Turning up a quiet clip turns up its background hiss too, and FLAC can't compress hiss, so each clip took about 350 KB (3-second clips) or 1.6 MB (the 30-second clips some boxes send). Newer versions save AAC (`.m4a`) instead, about a sixth of the size. After the upgrade, the integration converts the clips it already has in the background, one at a time, so the cache in `config/.haikubox_cache/audio/` shrinks over the next few minutes (about 1,500 clips took 8 minutes on a Mac; a Raspberry Pi is slower). Each clip keeps its age, so it's deleted when it would have been anyway. Clips that haven't been converted yet keep playing in the meantime.
 
 ## Entity IDs don't match the docs
 
@@ -80,3 +80,21 @@ The examples use my box's name, "Bird Shazam". Your sensors will be named after 
 ## Upgrading from 0.3.x
 
 0.4.0 renamed most sensors. Your existing sensors are moved to the new names automatically and keep their history. The exception is `daily_species`, which was removed. Change any automations or cards that used it to `daily_top_species`, which has the same list.
+
+## Filing a bug report
+
+Open the Haikubox device page and choose **⋮ → Download diagnostics**. The download is a snapshot of the integration's state, including the latest poll's data. The serial number is removed, so it's safe to attach.
+
+**Debug logs.** The quickest way to get them is **Settings → Devices & services → Haikubox → ⋮ → Enable debug logging**. Reproduce the problem, then choose **Disable debug logging**, and Home Assistant downloads the log.
+
+To keep debug logging on across restarts (e.g. for a problem during startup), add this to `configuration.yaml` and restart:
+
+```yaml
+logger:
+  logs:
+    custom_components.haikubox: debug
+```
+
+Remove it again afterwards, since debug logging is chatty.
+
+Then [open an issue](https://github.com/eklundjon/ha-haikubox/issues/new/choose) and attach both. The bug report form asks for your Home Assistant and integration versions too.

@@ -27,7 +27,7 @@ See [automations.md](automations.md) for the triggers.
 | Option | Default | Range | What it does |
 | --- | --- | --- | --- |
 | **Enable "play the call"** | off | | The master switch. Off means no downloads, no processing and no play buttons. |
-| **Extra days to cache the full feed** | 0 days | 0–90 days | Clips for the last and notable detections are always kept for 30 days. This keeps every recent clip for this many days as well. That's a heavier download. A saved clip is about 25 KB for a 3-second clip, or about 240 KB for the 30-second clips older boxes send, and the cache keeps at most 1 GB per box either way. |
+| **Extra days to cache the full feed** | 0 days | 0–90 days | Clips for the last and notable detections are always kept for 30 days. This keeps every recent clip for this many days as well. That's a heavier download. A saved clip is about 25 KB for a 3-second clip, or about 240 KB for the 30-second clips some boxes send, and the cache keeps at most 1 GB per box either way. |
 | **Normalization target (peak)** | -3 dB | -24 to 0 dB | The peak level each clip is turned up (or down) to. Lower it if playback is too loud on your speakers. 0 dB is loudest but leaves no headroom and can clip on some outputs. |
 
 ## Advanced

@@ -1,0 +1,51 @@
+name: Haikubox model report
+description: Your box works differently from what the docs describe, or you have a model the docs don't mention.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Haikuboxes differ: boxes with a 16-character serial send 3-second recordings, and a box with a 12-character serial sends 30-second recordings at a lower sample rate. A report with a diagnostics file is how a model the docs don't cover gets supported.
+  - type: input
+    id: model
+    attributes:
+      label: Model
+      description: What the box or its packaging calls it, and roughly when you bought it.
+    validations:
+      required: true
+  - type: dropdown
+    id: serial_length
+    attributes:
+      label: Serial length
+      options:
+        - 16 characters
+        - 12 characters
+        - Something else
+    validations:
+      required: true
+  - type: dropdown
+    id: bats
+    attributes:
+      label: Does it hear bats?
+      options:
+        - "No"
+        - "Yes"
+        - Not sure
+  - type: textarea
+    id: what_differs
+    attributes:
+      label: What works and what doesn't
+    validations:
+      required: true
+  - type: input
+    id: integration_version
+    attributes:
+      label: Integration version
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: On the Haikubox device page, choose ⋮ → Download diagnostics, and drag the file here. The serial is removed.
+    validations:
+      required: true

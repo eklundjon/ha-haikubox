@@ -148,7 +148,8 @@ CONF_ABSENCE_DAYS = "absence_days"
 DEFAULT_ABSENCE_DAYS = 30
 
 # Detection-audio cache. /detections carries a per-detection `wav` (a FLAC: 3 s at
-# 48 kHz on newer boxes, 30 s at 24 kHz on older ones)
+# 48 kHz from boxes with a 16-character serial, 30 s at 24 kHz from the one
+# 12-character box seen so far)
 # as an AWS presigned URL that expires in ~1 hour, so to make "play the call"
 # robust (survive expiry + restarts, and keep the signed URL out of HA state) we
 # download clips to config/.haikubox_cache/audio/<serial>/ (namespaced per box, so
