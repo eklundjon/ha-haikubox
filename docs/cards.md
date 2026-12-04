@@ -193,7 +193,7 @@ Audio is off by default because it downloads and processes recordings. Turn it o
 
 Once it's on:
 
-- Haikubox's links to recordings expire after about an hour, so the integration saves a copy of each clip under `config/.haikubox_cache/audio/<serial>/`.
+- Haikubox's links to recordings expire after about an hour, so the integration saves a copy of each clip under `config/.haikubox_cache/audio/<serial>/`, as AAC (`.m4a`).
 - Clips for the last detection and notable species are kept for 30 days. To keep clips for every detection, set **Audio: extra days to cache the full feed** to more than 0.
 - Detection clips are often very quiet, so each one is turned up (normalized) when it's saved.
 - A clip with no real sound in it gets no play button.

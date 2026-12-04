@@ -21,7 +21,8 @@ IMAGES_BASE = "https://haikubox-images.s3.amazonaws.com"
 # ourselves also keeps the integration out of the user's config/www. The cache
 # lives at config/<CACHE_DIR_NAME>/ and is exposed at <CACHE_URL_BASE>/...
 #   images: config/.haikubox_cache/<sp_code>.jpeg          → /haikubox/cache/<sp_code>.jpeg
-#   audio:  config/.haikubox_cache/audio/<serial>/<cid>.flac → /haikubox/cache/audio/<serial>/<cid>.flac
+#   audio:  config/.haikubox_cache/audio/<serial>/<cid>.m4a  → /haikubox/cache/audio/<serial>/<cid>.m4a
+#           (.flac for raw clips kept without ffmpeg, and older normalized ones)
 # The name is one no user would pick, because removing the last box deletes
 # the whole folder. Versions up to 1.0.0 used config/haikubox (see
 # _migrate_cache_location).
@@ -146,11 +147,12 @@ BACKFILL_REQUEST_DELAY = 0.25
 CONF_ABSENCE_DAYS = "absence_days"
 DEFAULT_ABSENCE_DAYS = 30
 
-# Detection-audio cache. /detections carries a per-detection `wav` (a short FLAC)
+# Detection-audio cache. /detections carries a per-detection `wav` (a FLAC: 3 s at
+# 48 kHz on newer boxes, 30 s at 24 kHz on older ones)
 # as an AWS presigned URL that expires in ~1 hour, so to make "play the call"
 # robust (survive expiry + restarts, and keep the signed URL out of HA state) we
 # download clips to config/.haikubox_cache/audio/<serial>/ (namespaced per box, so
-# each box's retention window and clip cap are independent, and removing one
+# each box's retention window and size cap are independent, and removing one
 # box's cache never touches another's) and serve them from the integration's
 # own static path (CACHE_URL_BASE).
 #
@@ -159,7 +161,9 @@ DEFAULT_ABSENCE_DAYS = 30
 #     a couple of clips per poll, kept HEADLINE_AUDIO_DAYS.
 #   * FULL — opt-in via CONF_AUDIO_CACHE_DAYS (days; default 0 = off): also cache
 #     the whole recent feed for that many days (power users; far heavier download).
-# MAX_AUDIO_CLIPS is a hard safety ceiling (~74 KB/clip, so 50k ≈ 3.7 GB).
+# MAX_AUDIO_BYTES caps each box's cache; past it the oldest clips go first. A
+# normalized AAC clip is ~25 KB (3 s) or ~240 KB (30 s), so headline clips for 30
+# days come to roughly 20-250 MB a box.
 # Master switch for the whole audio feature. Downloading, normalizing (ffmpeg),
 # caching and pruning clips is non-trivial background work + disk, so it's
 # opt-in: off by default, no audio work happens and no play buttons render until
@@ -170,7 +174,8 @@ DEFAULT_AUDIO_ENABLED = False
 HEADLINE_AUDIO_DAYS = 30
 CONF_AUDIO_CACHE_DAYS = "audio_cache_days"
 DEFAULT_AUDIO_CACHE_DAYS = 0
-MAX_AUDIO_CLIPS = 50000
+MAX_AUDIO_BYTES = 1024**3  # 1 GiB per box
+AUDIO_AAC_BITRATE = "64k"
 
 # Detection clips are often very quiet (faint/distant calls peak around -35 dB,
 # some near -54 dB), so without normalization many are inaudible. Peak-normalize
@@ -180,9 +185,9 @@ MAX_AUDIO_CLIPS = 50000
 # isn't amplified into full-scale noise. The target is user-tunable (-24..0 dB)
 # to suit different dashboard hardware/output setups. The source carries audible
 # base noise (the official Haikubox app surfaces it too), so this just makes the
-# call audible at a consistent level. Done with ffmpeg (bundled with HA);
-# silently skipped if ffmpeg is unavailable. Idempotent (re-normalizing an
-# already-normalized clip computes ~0 gain and is skipped).
+# call audible at a consistent level. Done with ffmpeg (bundled with HA) while
+# encoding the clip to AAC; skipped if ffmpeg is unavailable (the raw clip is
+# kept).
 CONF_AUDIO_NORM_TARGET = "audio_norm_target"
 DEFAULT_AUDIO_NORM_TARGET = -3
 AUDIO_NORM_MAX_GAIN_DB = 50.0

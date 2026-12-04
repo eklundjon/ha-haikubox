@@ -15,7 +15,7 @@ from .coordinator import HaikuboxConfigEntry
 # device_name (both fall back to f"Haikubox {serial}" when the box reports no
 # name). async_redact_data matches these keys at any depth; _redact_serial also
 # scrubs the serial where it appears embedded in string values such as cached
-# audio URLs (/haikubox/cache/audio/<serial>/<cid>.flac).
+# audio URLs (/haikubox/cache/audio/<serial>/<cid>.m4a).
 TO_REDACT = {CONF_SERIAL, CONF_DEVICE_NAME, "unique_id", "title"}
 
 

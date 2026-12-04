@@ -6,7 +6,7 @@ blueprint:
     event's `audio_url` field — the local URL of the cached clip. Requires audio
     to be enabled in the integration's options (and a clip to be cached for the
     detection); the chosen media player must be able to reach your Home
-    Assistant `/local/...` URL and play FLAC. If no recording is available the
+    Assistant URL and play AAC (.m4a). If no recording is available the
     automation does nothing.
   domain: automation
   source_url: https://github.com/eklundjon/ha-haikubox/blob/main/blueprints/automation/haikubox/play_call_on_media_player.yaml

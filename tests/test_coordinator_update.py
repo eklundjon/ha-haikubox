@@ -10,6 +10,7 @@ from __future__ import annotations
 import inspect
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import aiohttp
 import pytest
@@ -317,7 +318,7 @@ async def test_audio_downloaded_before_events_fire(hass: HomeAssistant) -> None:
                 return url
             return None
 
-        async def async_prune(self, max_age_days: int, max_clips: int) -> None:
+        async def async_prune(self, max_age_days: int, max_bytes: int) -> None:
             return None
 
     c = make_coordinator(
@@ -366,3 +367,17 @@ async def test_audio_downloaded_before_events_fire(hass: HomeAssistant) -> None:
     assert by_type[TRIGGER_NEW_SPECIES]["audio_url"] == f"/haikubox/cache/audio/{serial}/wren.flac"
     assert by_type[TRIGGER_WATCHED_SPECIES]["species"] == "Northern Cardinal"
     assert by_type[TRIGGER_WATCHED_SPECIES]["audio_url"] == f"/haikubox/cache/audio/{serial}/cardinal.flac"
+
+
+@pytest.mark.parametrize(("converted", "refreshes"), [(3, 1), (0, 0)])
+async def test_audio_conversion_refreshes_when_clips_changed(
+    hass: HomeAssistant, converted: int, refreshes: int
+) -> None:
+    """Converted clips change their URLs (.flac -> .m4a), so refresh at once."""
+    c = make_coordinator(hass)
+    c._audio = SimpleNamespace(async_convert_legacy=AsyncMock(return_value=converted))
+    c.async_request_refresh = AsyncMock()
+
+    await c._async_convert_audio()
+
+    assert c.async_request_refresh.await_count == refreshes

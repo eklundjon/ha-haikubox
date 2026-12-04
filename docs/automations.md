@@ -28,7 +28,7 @@ Each blueprint asks which Haikubox to use and which phone or media player to sen
 
 The blueprints each show off different things you can do: photos, buttons, the species count, audio. Every event has the same fields, though, so you can mix and match. Want eBird buttons on the unusual visitor notification, or the call played for new species? Copy the parts you want from the other blueprints.
 
-> **About audio.** `audio_url` is a local address, so it only works from inside your home network. The clips are FLAC files, which iPhone notifications may not play and some media players don't support. It works best with a media player at home that handles FLAC. `audio_url` is empty unless audio is turned on in the integration's options and a clip was saved for that detection.
+> **About audio.** `audio_url` is a local address, so it only works from inside your home network. The clips are AAC (`.m4a`), which iPhone notifications and most media players play. Without ffmpeg the integration keeps Haikubox's original FLAC instead, which iPhone notifications don't play. `audio_url` is empty unless audio is turned on in the integration's options and a clip was saved for that detection.
 
 ### Importing a blueprint
 

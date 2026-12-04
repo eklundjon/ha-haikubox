@@ -69,6 +69,10 @@ If the error is still there after a refresh, see [Cards don't show up in the car
 
 If a dashboard was open while you upgraded the integration, cards may switch to the 🐦 placeholder. The open page is still running the old card code, which doesn't understand the new version's data. Force-refresh the page (**⇧⌘R** or **Ctrl-F5**) and the photos come back.
 
+## The audio cache shrinks after an upgrade
+
+Versions up to 1.0.0 saved call recordings as normalized FLAC. Turning up a quiet clip turns up its background hiss too, and FLAC can't compress hiss, so each clip took about 350 KB (3-second clips) or 1.6 MB (the 30-second clips older boxes send). Newer versions save AAC (`.m4a`) instead, about a sixth of the size. After the upgrade, the integration converts the clips it already has in the background, one at a time, so the cache in `config/.haikubox_cache/audio/` shrinks over the next few minutes (about 1,500 clips took 8 minutes on a Mac; a Raspberry Pi is slower). Each clip keeps its age, so it's deleted when it would have been anyway. Clips that haven't been converted yet keep playing in the meantime.
+
 ## Entity IDs don't match the docs
 
 The examples use my box's name, "Bird Shazam". Your sensors will be named after your box instead, for example `sensor.backyard_box_last_detection`. The end of the name (`last_detection`, `notable_species` and so on) is always the same.

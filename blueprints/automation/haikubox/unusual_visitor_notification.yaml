@@ -63,10 +63,11 @@ actions:
     title: !input notification_title
     message: !input notification_message
     # When the call recording is cached, attach it (audio_url) and keep the
-    # photo via `image`; otherwise fall back to a photo attachment. (Audio
-    # attachment playback is platform-dependent — iOS supports a limited set of
-    # formats and may not play FLAC; see docs.)
+    # photo via `image`; otherwise fall back to a photo attachment. The app
+    # reads the file type from the URL's extension. iOS plays the .m4a clips;
+    # clips cached without ffmpeg (or by versions up to 1.0.0) are FLAC, which
+    # it doesn't. Android shows the photo only.
     data: >
-      {{ {'image': image_url, 'attachment': {'url': audio_url, 'content-type': 'audio/flac'}}
+      {{ {'image': image_url, 'attachment': {'url': audio_url}}
          if audio_url else
          ({'image': image_url, 'attachment': {'url': image_url}} if image_url else {}) }}
