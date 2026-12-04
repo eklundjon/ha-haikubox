@@ -64,29 +64,65 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 
 
 def _migrate_cache_location(hass: HomeAssistant) -> None:
-    """Relocate the cache out of config/www into config/<CACHE_DIR_NAME>, and
+    """Move the cache from its old locations into config/<CACHE_DIR_NAME>, and
     ensure the destination exists.
 
-    Earlier versions wrote photos and audio clips under config/www/haikubox and
-    served them through HA's /local. We now serve them from our own static path
-    (CACHE_URL_BASE), so move the existing files (preserving the cache) and stop
-    writing into the user's www. One-time and idempotent — once the old dir is
-    gone this just ensures the new dir exists (so the static path can mount).
+    Two older locations:
+    - config/www/haikubox (early versions), served through HA's /local, which
+      put the integration's files in the user's www.
+    - config/haikubox (up to 1.0.0), a name a user could pick for a folder of
+      their own, and removing the last box rmtree'd it.
+
+    Only what the cache writes is moved: `*.jpeg` photos and the `audio` tree.
+    Anything else in an old folder isn't ours, so it stays, and so does the
+    folder. Idempotent: once the old folders are gone this only ensures the new
+    one exists (so the static path can mount).
     """
     new = Path(hass.config.path(CACHE_DIR_NAME))
     new.mkdir(parents=True, exist_ok=True)
-    old = Path(hass.config.path("www", "haikubox"))
-    if not old.is_dir():
+    for old in (
+        Path(hass.config.path("haikubox")),
+        Path(hass.config.path("www", "haikubox")),
+    ):
+        if not old.is_dir():
+            continue
+        for item in old.iterdir():
+            if item.name == "audio" and item.is_dir():
+                _merge_dir(item, new / "audio")
+            elif item.suffix == ".jpeg" and item.is_file():
+                _move_if_absent(item, new / item.name)
+        _rmdir_if_empty(old)
+
+
+def _merge_dir(src: Path, dst: Path) -> None:
+    """Move src's contents into dst, recursing where both have a folder.
+
+    A file already present in dst wins (its copy in src is left behind).
+    """
+    if not dst.exists():
+        _move_if_absent(src, dst)
         return
-    for item in old.iterdir():
-        target = new / item.name
-        if not target.exists():
-            try:
-                item.rename(target)
-            except OSError:
-                pass
+    for item in src.iterdir():
+        target = dst / item.name
+        if item.is_dir() and target.is_dir():
+            _merge_dir(item, target)
+        else:
+            _move_if_absent(item, target)
+    _rmdir_if_empty(src)
+
+
+def _move_if_absent(src: Path, dst: Path) -> None:
+    if dst.exists():
+        return
     try:
-        old.rmdir()  # only succeeds if empty (anything left behind keeps it)
+        src.rename(dst)
+    except OSError:
+        pass
+
+
+def _rmdir_if_empty(path: Path) -> None:
+    try:
+        path.rmdir()  # only succeeds if empty (anything left behind keeps it)
     except OSError:
         pass
 
@@ -194,9 +230,9 @@ async def async_remove_entry(hass: HomeAssistant, entry: HaikuboxConfigEntry) ->
     """Clean up a removed box's on-disk state.
 
     Removes this box's per-serial `.storage` files and its namespaced audio
-    cache (`config/haikubox/audio/<serial>/`) — both are box-specific, so
+    cache (`config/.haikubox_cache/audio/<serial>/`) — both are box-specific, so
     they're safe to delete regardless of other boxes. The image cache
-    (`config/haikubox/*.jpeg`) holds global Haikubox assets shared by every box,
+    (`config/.haikubox_cache/*.jpeg`) holds global Haikubox assets shared by every box,
     so the whole cache dir is removed only once no Haikubox entries remain — by
     the time this runs HA has already dropped the entry being removed, so an
     empty list means it was the last. The cards' dashboard resources go then
