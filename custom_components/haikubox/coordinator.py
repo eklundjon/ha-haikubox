@@ -103,11 +103,22 @@ _UPDATE_FAILED_TAKES_RETRY_AFTER = (
 )
 
 
-def _update_failed(message: str, retry_after: float | None) -> UpdateFailed:
-    """UpdateFailed carrying retry_after where this Home Assistant supports it."""
+def _update_failed(
+    translation_key: str,
+    retry_after: float | None = None,
+    **placeholders: str,
+) -> UpdateFailed:
+    """A translated UpdateFailed, carrying retry_after where this Home Assistant
+    supports it. The message comes from strings.json's `exceptions`.
+    """
+    kwargs: dict[str, Any] = {
+        "translation_domain": DOMAIN,
+        "translation_key": translation_key,
+        "translation_placeholders": placeholders or None,
+    }
     if retry_after is not None and _UPDATE_FAILED_TAKES_RETRY_AFTER:
-        return UpdateFailed(message, retry_after=retry_after)
-    return UpdateFailed(message)
+        kwargs["retry_after"] = retry_after
+    return UpdateFailed(**kwargs)
 
 
 # Store(serialize_in_event_loop=False) serializes on a worker thread (Home
@@ -377,10 +388,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # prior success rehydrates _daily_counts from .storage at load time, and
         # HA retries the first refresh automatically, so this self-heals.
         if not self._baseline_ranks:
-            raise UpdateFailed(
-                "Rarity baseline not yet available — /daily-count backfill has "
-                "no data yet and there is no cached history"
-            )
+            raise _update_failed("no_baseline")
 
         # Backfill HA long-term statistics straight from the per-day counts store
         # (no API call). Once per box-local calendar day; idempotent, so it also
@@ -400,7 +408,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             fetched_raw = await self._fetch_detections(DAILY_WINDOW_HOURS)
         except aiohttp.ClientError as err:
             raise _update_failed(
-                f"Error communicating with Haikubox API: {err}", self._compute_retry_after(err)
+                "cannot_connect", self._compute_retry_after(err), error=str(err)
             ) from err
 
         # Split off the bats. Everything below that works on `daily_raw` is the

@@ -155,6 +155,32 @@ async def _poll_with_detections_error(hass, err: Exception):
     return excinfo.value
 
 
+@pytest.mark.usefixtures("exception_translations")
+async def test_detections_error_message_is_translated(hass: HomeAssistant) -> None:
+    err = await _poll_with_detections_error(hass, aiohttp.ClientError("boom"))
+    assert err.translation_key == "cannot_connect"
+    assert str(err) == "Error communicating with Haikubox API: boom"
+
+
+@pytest.mark.usefixtures("exception_translations")
+async def test_no_baseline_fails_the_poll(hass: HomeAssistant) -> None:
+    """A fresh install whose history download failed has no baseline: fail, don't guess."""
+    c = make_coordinator(hass)
+
+    async def failing_daily_count(date_str):
+        raise aiohttp.ClientError("down")
+
+    async def fake_box_tz():
+        return UTC
+
+    c._fetch_daily_count = failing_daily_count
+    c._async_box_tz = fake_box_tz
+    with pytest.raises(UpdateFailed) as excinfo:
+        await c._async_update_data()
+    assert excinfo.value.translation_key == "no_baseline"
+    assert str(excinfo.value).startswith("Rarity baseline not yet available: ")
+
+
 def _rate_limited(retry_after: str) -> aiohttp.ClientResponseError:
     url = URL("https://api.haikubox.com/haikubox/TESTSERIAL/detections")
     return aiohttp.ClientResponseError(

@@ -165,5 +165,9 @@
         "name": "Extended silence (24 h)"
       }
     }
+  },
+  "exceptions": {
+    "cannot_connect": { "message": "Error communicating with Haikubox API: {error}" },
+    "no_baseline": { "message": "Rarity baseline not yet available: the first daily-count download failed and there is no saved history. Setup retries on its own" }
   }
 }
