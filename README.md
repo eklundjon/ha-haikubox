@@ -1,8 +1,10 @@
 # Haikubox for Home Assistant
 
+<!-- ha-marketplace:exclude-start -->
 [![HACS Default](https://img.shields.io/badge/HACS-Default-41BDF5.svg)](https://www.home-assistant.io/integrations/marketplace/)
 [![HA Version](https://img.shields.io/badge/Home%20Assistant-2025.4+-blue.svg?logo=homeassistant)](https://www.home-assistant.io)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+<!-- ha-marketplace:exclude-end -->
 
 This is a Home Assistant integration for the [Haikubox](https://www.haikubox.com/) bird detector. It shows what your box has been hearing, keeps daily and yearly species counts, points out unusual visitors, and comes with two dashboard cards that show bird photos.
 
@@ -23,12 +25,14 @@ This is a Home Assistant integration for the [Haikubox](https://www.haikubox.com
 - **Long-term history.** The integration loads your box's full daily history into Home Assistant's Statistics, so the built-in Statistics graph card can chart years of detections. No Grafana required.
 - **Dashboard cards.** A single-bird photo card and a ranked list card. Tap a list row to see a bigger photo, a Wikipedia description, and links to eBird, All About Birds and the Macaulay Library.
 - **Play the call.** A play button on the cards plays the detection's recording in your browser. This is off by default. Turn it on in the integration's options.
-- **Automations.** Device triggers for new species, unusual visitors and species you're watching for, plus four blueprints for photo notifications and playing a call on a speaker ([one-click import](docs/automations.md#importing-a-blueprint)).
+- **Automations.** Device triggers for new species, unusual visitors and species you're watching for, plus four blueprints for photo notifications and playing a call on a speaker ([one-click import](https://github.com/eklundjon/ha-haikubox/blob/main/docs/automations.md#importing-a-blueprint)).
 - **Watched species.** Pick birds you want to hear about and get a trigger when one shows up.
-- **Bats.** On a bird-and-bat Haikubox, turn on bat support for bat sensors, a bat list card and a "bat activity" trigger. Bird counts never include bats ([details](docs/bats.md)).
+- **Bats.** On a bird-and-bat Haikubox, turn on bat support for bat sensors, a bat list card and a "bat activity" trigger. Bird counts never include bats ([details](https://github.com/eklundjon/ha-haikubox/blob/main/docs/bats.md)).
 - Bird photos are cached locally, so cards keep working if the Haikubox servers are down.
 
 ## Quick start
+
+<!-- ha-marketplace:exclude-start -->
 
 ### Install
 
@@ -49,6 +53,8 @@ Search HACS for **Haikubox**, open it, click **Download**, and restart Home Assi
 1. Copy the `custom_components/haikubox` folder into your Home Assistant `config/custom_components/` folder.
 2. Restart Home Assistant.
 
+<!-- ha-marketplace:exclude-end -->
+
 ### Turn on sharing
 
 The integration reads from the public Haikubox API, which only knows about boxes whose owners have shared them. Sharing is off by default, so turn it on first:
@@ -61,11 +67,11 @@ The integration reads from the public Haikubox API, which only knows about boxes
 
 1. Go to **Settings → Devices & Services → Add Integration**.
 2. Search for **Haikubox**.
-3. Paste your serial number. If your Haikubox hears bats as well as birds, tick **Bat support** (see [docs/bats.md](docs/bats.md)). You can change this later with **Reconfigure**.
+3. Paste your serial number. If your Haikubox hears bats as well as birds, tick **Bat support** (see [docs/bats.md](https://github.com/eklundjon/ha-haikubox/blob/main/docs/bats.md)). You can change this later with **Reconfigure**.
 
-The integration checks the serial with Haikubox and creates a device named after your box (mine is "Bird Shazam"). Its sensors are listed in [docs/sensors.md](docs/sensors.md).
+The integration checks the serial with Haikubox and creates a device named after your box (mine is "Bird Shazam"). Its sensors are listed in [docs/sensors.md](https://github.com/eklundjon/ha-haikubox/blob/main/docs/sensors.md).
 
-If you see *No shared Haikubox found for that serial*, check that the serial is right and that sharing is turned on. *Could not reach the Haikubox API* means Home Assistant couldn't connect to Haikubox at all. See [docs/troubleshooting.md](docs/troubleshooting.md) for more.
+If you see *No shared Haikubox found for that serial*, check that the serial is right and that sharing is turned on. *Could not reach the Haikubox API* means Home Assistant couldn't connect to Haikubox at all. See [docs/troubleshooting.md](https://github.com/eklundjon/ha-haikubox/blob/main/docs/troubleshooting.md) for more.
 
 ### Add a card
 
@@ -76,7 +82,7 @@ type: custom:haikubox-bird-card
 entity: sensor.bird_shazam_last_detection
 ```
 
-The full card reference, including the list card and tap actions, is in [docs/cards.md](docs/cards.md).
+The full card reference, including the list card and tap actions, is in [docs/cards.md](https://github.com/eklundjon/ha-haikubox/blob/main/docs/cards.md).
 
 ### Long-term history
 
@@ -96,15 +102,15 @@ entities:
 
 | Topic | Doc |
 |---|---|
-| Every sensor, the `detections` attribute, how rarity is scored, what's saved between restarts | [docs/sensors.md](docs/sensors.md) |
-| The two cards, YAML examples, tap actions, a sample dashboard | [docs/cards.md](docs/cards.md) |
-| Device triggers, the `haikubox_event` event, notification blueprints | [docs/automations.md](docs/automations.md) |
-| Bat support: what it adds, and how bats are kept out of bird counts | [docs/bats.md](docs/bats.md) |
-| Every option and its default, polling on your own schedule, changing the serial number or bat support | [docs/advanced.md](docs/advanced.md) |
-| Setup problems, cards not loading, sensors that look empty, upgrade notes | [docs/troubleshooting.md](docs/troubleshooting.md) |
-| Which Haikubox API calls the integration makes and when | [docs/api.md](docs/api.md) |
-| How the code is organized | [docs/architecture.md](docs/architecture.md) |
-| Development setup, tests, CI, releases | [docs/contributing.md](docs/contributing.md) |
+| Every sensor, the `detections` attribute, how rarity is scored, what's saved between restarts | [docs/sensors.md](https://github.com/eklundjon/ha-haikubox/blob/main/docs/sensors.md) |
+| The two cards, YAML examples, tap actions, a sample dashboard | [docs/cards.md](https://github.com/eklundjon/ha-haikubox/blob/main/docs/cards.md) |
+| Device triggers, the `haikubox_event` event, notification blueprints | [docs/automations.md](https://github.com/eklundjon/ha-haikubox/blob/main/docs/automations.md) |
+| Bat support: what it adds, and how bats are kept out of bird counts | [docs/bats.md](https://github.com/eklundjon/ha-haikubox/blob/main/docs/bats.md) |
+| Every option and its default, polling on your own schedule, changing the serial number or bat support | [docs/advanced.md](https://github.com/eklundjon/ha-haikubox/blob/main/docs/advanced.md) |
+| Setup problems, cards not loading, sensors that look empty, upgrade notes | [docs/troubleshooting.md](https://github.com/eklundjon/ha-haikubox/blob/main/docs/troubleshooting.md) |
+| Which Haikubox API calls the integration makes and when | [docs/api.md](https://github.com/eklundjon/ha-haikubox/blob/main/docs/api.md) |
+| How the code is organized | [docs/architecture.md](https://github.com/eklundjon/ha-haikubox/blob/main/docs/architecture.md) |
+| Development setup, tests, CI, releases | [docs/contributing.md](https://github.com/eklundjon/ha-haikubox/blob/main/docs/contributing.md) |
 
 ## Attribution & data licensing
 
@@ -113,13 +119,13 @@ entities:
 > Kahl, S., Wood, C. M., Eibl, M., & Klinck, H. (2021). BirdNET: A deep learning
 > solution for avian diversity monitoring. *Ecological Informatics*, 61, 101236.
 
-**Species codes.** To find photos for birds the box hasn't reported yet, the integration includes a common name → species code list derived from the **eBird/Clements Checklist v2025** (© Cornell Lab of Ornithology). The citation and terms are in [custom_components/haikubox/data/NOTICE.md](custom_components/haikubox/data/NOTICE.md).
+**Species codes.** To find photos for birds the box hasn't reported yet, the integration includes a common name → species code list derived from the **eBird/Clements Checklist v2025** (© Cornell Lab of Ornithology). The citation and terms are in [custom_components/haikubox/data/NOTICE.md](https://github.com/eklundjon/ha-haikubox/blob/main/custom_components/haikubox/data/NOTICE.md).
 
 **Non-commercial use only.** The integration's code is MIT-licensed, but both data sources above are licensed for non-commercial use only. Check those licenses before using this commercially.
 
 ## License
 
-The code is released under the MIT License (see [LICENSE](LICENSE)). The bird data it displays is covered by the separate licenses above, not by the MIT license.
+The code is released under the MIT License (see [LICENSE](https://github.com/eklundjon/ha-haikubox/blob/main/LICENSE)). The bird data it displays is covered by the separate licenses above, not by the MIT license.
 
 ***
 
