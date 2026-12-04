@@ -193,6 +193,8 @@ Each file is only written when its data changes, tracked with a dirty flag. The 
 
 Photos are saved as `/config/.haikubox_cache/<sp_code>.jpeg`, and audio clips under `audio/<serial>/` in the same folder. The integration serves that folder itself at `/haikubox/cache/`. The path is registered in `async_setup` after the folder is created, so it works on a new install without HA's `/local` (which only exists if `config/www` was there at startup). `ImageCache` reads the folder once at startup into an in-memory `_cached` set, so lookups after that don't touch the disk.
 
+`AudioCache` normalizes each clip and stores it as AAC (`<cid>.m4a`), since normalized FLAC came out 5-6x the size of the raw clip (the gain lifts the noise floor, and FLAC can't compress noise). Without ffmpeg it keeps Haikubox's raw FLAC. A background task started in `_async_setup` converts FLAC clips from older versions to AAC, keeping each file's mtime so the retention window still applies. The 1 GiB per-box size cap waits until that finishes, so it can't delete clips the conversion is about to shrink.
+
 ## Lifecycle
 
 ```mermaid

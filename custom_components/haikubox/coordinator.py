@@ -62,7 +62,7 @@ from .const import (
     HEADLINE_AUDIO_DAYS,
     HISTORY_BACKFILL_CHUNK,
     LAST_DETECTION_EVENT_LIMIT,
-    MAX_AUDIO_CLIPS,
+    MAX_AUDIO_BYTES,
     NEW_SPECIES_HISTORY_LIMIT,
     NEW_SPECIES_WINDOW_DAYS,
     NOTABILITY_WINDOW_HOURS,
@@ -705,7 +705,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     if wav:
                         await self._audio.async_fetch(wav)
             await self._audio.async_prune(
-                max(HEADLINE_AUDIO_DAYS, full_days), MAX_AUDIO_CLIPS
+                max(HEADLINE_AUDIO_DAYS, full_days), MAX_AUDIO_BYTES
             )
 
         # Fire automation events (new_species / unusual_visitor /
@@ -1164,10 +1164,23 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self._images.async_init()
         if self._audio_enabled:
             await self._audio.async_init()
+            # Older versions cached normalized FLAC, ~6x the size of AAC.
+            # Cancelled with the entry on unload.
+            self.config_entry.async_create_background_task(
+                self.hass,
+                self._async_convert_audio(),
+                f"{DOMAIN} {self.serial} audio conversion",
+            )
 
         # Preload the bundled eBird-code fallback map off the event loop, so
         # the synchronous _sp_code_for() lookups during a poll never touch disk.
         await _async_load_ebird_species(self.hass)
+
+    async def _async_convert_audio(self) -> None:
+        """Convert older FLAC clips, then refresh so audio_urls name the .m4a
+        files (the .flac ones are gone)."""
+        if await self._audio.async_convert_legacy():
+            await self.async_request_refresh()
 
     async def _ensure_daily_counts(self, today: date) -> bool:
         """Keep _daily_counts current and gap-free, then extend history.

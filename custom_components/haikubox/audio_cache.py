@@ -13,6 +13,7 @@ import aiohttp
 from homeassistant.core import HomeAssistant
 
 from .const import (
+    AUDIO_AAC_BITRATE,
     AUDIO_NORM_MAX_GAIN_DB,
     AUDIO_SILENCE_FLOOR_DB,
     CACHE_DIR_NAME,
@@ -22,24 +23,36 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
+_AAC_EXT = "m4a"
+
 
 class AudioCache:
     """Downloads detection audio clips and serves them from the
     integration's own static path (see CACHE_URL_BASE).
 
-    Haikubox's `/detections` `wav` is a short FLAC behind an AWS *presigned*
-    URL that expires in ~1 hour. Caching the clip locally makes "play the call"
+    Haikubox's `/detections` `wav` is a FLAC behind an AWS *presigned* URL that
+    expires in ~1 hour. Caching the clip locally makes "play the call"
     robust (survives expiry + restarts) and keeps the signed URL — which embeds
     a temporary AWS token — out of HA state entirely (we serve a stable local
     cache path instead).
 
     Clips are keyed by a hash of the S3 object *path* (the query/signature
     changes every fetch, the path doesn't), so the same detection maps to the
-    same cached file across polls. Bounded by a retention window + a hard cap;
+    same cached file across polls. Bounded by a retention window + a size cap;
     an in-memory index of cached ids avoids re-downloading.
 
+    With ffmpeg, each clip is normalized and stored as AAC (`<cid>.m4a`). The
+    normalizing gain lifts the noise floor along with the call, and FLAC can't
+    compress noise: a normalized FLAC came out 5-6x the size of the raw clip
+    (about 1.6 MB for an older box's 30 s clips), where AAC at 64 kbps is about
+    a sixth of that. AAC also plays in iOS notifications, which FLAC doesn't.
+    Without ffmpeg (or if encoding fails) the raw FLAC is kept as `<cid>.flac`.
+    Older versions stored normalized FLAC; async_convert_legacy re-encodes
+    those (and any raw ones) to AAC in the background, and both kinds are
+    indexed and served meanwhile.
+
     Clips are namespaced per box under `audio/<serial>/`, so each box's
-    retention window and clip cap are independent and removing one box's cache
+    retention window and size cap are independent and removing one box's cache
     never disturbs another's (unlike the image cache, which holds global
     Haikubox assets shared across boxes).
     """
@@ -63,11 +76,15 @@ class AudioCache:
         self._ffmpeg = ffmpeg_bin
         self._norm_target = norm_target_db
         self._dir: Path = self.dir_for(hass, serial)
-        self._cached: set[str] = set()
+        # Clip id -> file extension ("m4a", or "flac" for raw/older clips).
+        self._cached: dict[str, str] = {}
         # Clips found to have no real signal (peak < AUDIO_SILENCE_FLOOR_DB) —
         # remembered so we don't re-download them every poll. Not persisted, so a
         # silent clip is re-checked once after a restart.
         self._silent: set[str] = set()
+        # True while async_convert_legacy runs: the size cap waits, so it
+        # doesn't delete the FLAC clips the conversion is about to shrink.
+        self._converting = False
 
     async def async_init(self) -> None:
         """Create the cache dir and index existing files (one executor hop).
@@ -87,8 +104,26 @@ class AudioCache:
 
     def _index(self) -> None:
         self._dir.mkdir(parents=True, exist_ok=True)
-        for p in self._dir.glob("*.flac"):
-            self._cached.add(p.stem)
+        for p in self._clip_files():
+            if "." in p.stem:
+                # A download or encode interrupted by a restart
+                # (<cid>.src.flac, <cid>.tmp.m4a): never served, so drop it.
+                self._unlink(p)
+            elif self._cached.get(p.stem) != _AAC_EXT:
+                self._cached[p.stem] = p.suffix[1:]  # .m4a wins over .flac
+        # A FLAC whose AAC twin exists was converted, but a restart came before
+        # the FLAC was deleted.
+        for cid, ext in self._cached.items():
+            if ext == _AAC_EXT:
+                twin = self._dir / f"{cid}.flac"
+                if twin.exists():
+                    self._unlink(twin)
+
+    def _clip_files(self) -> list[Path]:
+        return [*self._dir.glob("*.flac"), *self._dir.glob(f"*.{_AAC_EXT}")]
+
+    def _clip_url(self, cid: str) -> str:
+        return f"{CACHE_URL_BASE}/audio/{self._serial}/{cid}.{self._cached[cid]}"
 
     @staticmethod
     def clip_id(wav_url: str | None) -> str | None:
@@ -106,7 +141,7 @@ class AudioCache:
         """
         cid = self.clip_id(wav_url)
         if cid and cid in self._cached:
-            return f"{CACHE_URL_BASE}/audio/{self._serial}/{cid}.flac"
+            return self._clip_url(cid)
         return None
 
     async def async_fetch(self, wav_url: str | None) -> str | None:
@@ -115,59 +150,114 @@ class AudioCache:
         if not cid:
             return None
         if cid in self._cached:
-            return f"{CACHE_URL_BASE}/audio/{self._serial}/{cid}.flac"
+            return self._clip_url(cid)
         if cid in self._silent:
             return None  # known to have no real signal; don't re-download
+        src = self._dir / f"{cid}.src.flac"
         try:
             async with self._session.get(wav_url) as resp:
                 if resp.status != 200:
                     _LOGGER.debug("Audio clip fetch HTTP %s", resp.status)
                     return None
                 data = await resp.read()
-            path = self._dir / f"{cid}.flac"
-            async with aiofiles.open(path, "wb") as f:
+            async with aiofiles.open(src, "wb") as f:
                 await f.write(data)
         except (aiohttp.ClientError, OSError) as err:
             _LOGGER.debug("Could not cache audio clip: %s", err)
             return None
+        ext = "flac"
         if self._ffmpeg:
-            peak = await self._measure_peak(path)
+            peak = await self._measure_peak(src)
             if peak is not None and peak < AUDIO_SILENCE_FLOOR_DB:
                 # No real signal — treat the clip as missing so the card shows no
                 # play button (better than a "Playing…" state with no output).
                 self._silent.add(cid)
-                await self._hass.async_add_executor_job(self._unlink, path)
+                await self._hass.async_add_executor_job(self._unlink, src)
                 return None
-            await self._normalize(path, peak)
-        self._cached.add(cid)
-        return f"{CACHE_URL_BASE}/audio/{self._serial}/{cid}.flac"
+            if await self._encode(src, cid, peak):
+                ext = _AAC_EXT
+        await self._hass.async_add_executor_job(self._finish, src, cid, ext)
+        self._cached[cid] = ext
+        return self._clip_url(cid)
 
-    async def _normalize(self, path: Path, peak: float | None) -> None:
-        """Peak-normalize a freshly cached clip in place (best-effort).
+    async def async_convert_legacy(self, pause: float = 0.5) -> int:
+        """Re-encode the cache's FLAC clips to AAC, one at a time.
+
+        Older versions stored normalized FLAC, about 6x the size of the AAC that
+        replaces it. Run as a background task: clips stay served as FLAC until
+        their turn, each keeps its original mtime (so retention ages are
+        unchanged), and `pause` spaces the ffmpeg runs out. A clip that fails is
+        left as FLAC and ages out as before. Returns how many were converted.
+        """
+        if not self._ffmpeg:
+            return 0
+        pending = [cid for cid, ext in self._cached.items() if ext == "flac"]
+        converted = 0
+        self._converting = True
+        try:
+            for cid in pending:
+                if self._cached.get(cid) == "flac" and await self._convert(cid):
+                    converted += 1
+                await asyncio.sleep(pause)
+        finally:
+            self._converting = False
+        if converted:
+            _LOGGER.debug("Converted %d cached clips to AAC", converted)
+        return converted
+
+    async def _convert(self, cid: str) -> bool:
+        src = self._dir / f"{cid}.flac"
+        try:
+            mtime = (await self._hass.async_add_executor_job(src.stat)).st_mtime
+        except OSError:
+            return False  # pruned meanwhile
+        peak = await self._measure_peak(src)
+        if peak is None or peak < AUDIO_SILENCE_FLOOR_DB:
+            return False  # unreadable, or nothing to hear: leave it to age out
+        # An already-normalized clip peaks near the target, so its gain is ~0.
+        if not await self._encode(src, cid, peak):
+            return False
+        dst = self._dir / f"{cid}.{_AAC_EXT}"
+        self._cached[cid] = _AAC_EXT
+        await self._hass.async_add_executor_job(self._replace_flac, src, dst, mtime)
+        return True
+
+    def _replace_flac(self, src: Path, dst: Path, mtime: float) -> None:
+        try:
+            os.utime(dst, (mtime, mtime))
+        except OSError:
+            pass
+        self._unlink(src)
+
+    async def _encode(self, src: Path, cid: str, peak: float | None) -> bool:
+        """Normalize the raw clip and encode it as AAC to `<cid>.m4a`.
 
         Detection clips are often very quiet, so faint calls are inaudible at the
         raw level. We apply a *per-file* gain to bring the clip's peak to the
         configured target (self._norm_target, so loud clips aren't blown out),
         capping the boost at AUDIO_NORM_MAX_GAIN_DB so a near-silent clip isn't
         amplified into full-scale noise. `peak` is the clip's measured max_volume
-        (dBFS) from async_fetch. Any failure leaves the raw clip untouched;
-        re-running on an already-normalized clip computes ~0 gain and skips
-        (idempotent).
+        (dBFS) from async_fetch; without it the clip is encoded as is. ffmpeg's
+        built-in AAC encoder is in every build, unlike libmp3lame or libopus.
+        Returns False (leaving no output) if encoding fails.
         """
-        if peak is None:
-            return
+        gain = 0.0 if peak is None else min(self._norm_target - peak, AUDIO_NORM_MAX_GAIN_DB)
+        tmp = self._dir / f"{cid}.tmp.{_AAC_EXT}"
         try:
-            gain = min(self._norm_target - peak, AUDIO_NORM_MAX_GAIN_DB)
-            if abs(gain) < 0.5:
-                return  # already at target
-            tmp = path.with_name(f"{path.stem}.norm.flac")
             code = await self._run_ffmpeg(
-                "-y", "-i", str(path), "-af", f"volume={gain:.1f}dB",
-                "-c:a", "flac", str(tmp),
+                "-y", "-i", str(src), "-af", f"volume={gain:.1f}dB",
+                "-c:a", "aac", "-b:a", AUDIO_AAC_BITRATE,
+                # moov atom up front, so a browser can start playing at once
+                "-movflags", "+faststart",
+                str(tmp),
             )
-            await self._hass.async_add_executor_job(self._swap_norm, tmp, path, code == 0)
+            return await self._hass.async_add_executor_job(
+                self._swap, tmp, self._dir / f"{cid}.{_AAC_EXT}", code == 0
+            )
         except (OSError, ValueError) as err:
-            _LOGGER.debug("Audio normalize failed: %s", err)
+            _LOGGER.debug("Audio encode failed: %s", err)
+            await self._hass.async_add_executor_job(self._unlink, tmp)
+            return False
 
     async def _measure_peak(self, path: Path) -> float | None:
         """Return the clip's max_volume in dBFS via ffmpeg volumedetect."""
@@ -194,43 +284,61 @@ class AudioCache:
         return proc.returncode
 
     @staticmethod
-    def _swap_norm(tmp: Path, path: Path, ok: bool) -> None:
-        """Replace the raw clip with the normalized temp on success, else drop it."""
+    def _swap(tmp: Path, path: Path, ok: bool) -> bool:
+        """Move a finished encode into place, or drop it. True if it's in place."""
         try:
             if ok and tmp.exists() and tmp.stat().st_size > 0:
                 os.replace(tmp, path)
-                return
+                return True
         except OSError:
             pass
         try:
             tmp.unlink()
         except OSError:
             pass
+        return False
 
-    async def async_prune(self, max_age_days: int, max_clips: int) -> None:
-        """Delete clips older than max_age_days, then trim to max_clips (oldest first)."""
-        await self._hass.async_add_executor_job(self._prune, max_age_days, max_clips)
+    def _finish(self, src: Path, cid: str, ext: str) -> None:
+        """Drop the raw download once encoded, or keep it as the clip."""
+        if ext == _AAC_EXT:
+            self._unlink(src)
+        else:
+            os.replace(src, self._dir / f"{cid}.flac")
 
-    def _prune(self, max_age_days: int, max_clips: int) -> None:
+    async def async_prune(self, max_age_days: int, max_bytes: int) -> None:
+        """Delete clips older than max_age_days, then the oldest until the
+        cache fits in max_bytes (once any FLAC conversion has finished)."""
+        cap = None if self._converting else max_bytes
+        await self._hass.async_add_executor_job(self._prune, max_age_days, cap)
+
+    def _prune(self, max_age_days: int, max_bytes: int | None) -> None:
         cutoff = time.time() - max_age_days * 86400
-        kept: list[tuple[float, Path]] = []
-        for p in self._dir.glob("*.flac"):
+        kept: list[tuple[float, int, Path]] = []
+        for p in self._clip_files():
+            if "." in p.stem:
+                continue  # in flight (see _index)
             try:
-                mtime = p.stat().st_mtime
+                st = p.stat()
             except OSError:
                 continue
-            if mtime < cutoff:
+            if st.st_mtime < cutoff:
                 self._unlink(p)
             else:
-                kept.append((mtime, p))
-        if len(kept) > max_clips:
-            kept.sort()  # oldest first
-            for _, p in kept[: len(kept) - max_clips]:
-                self._unlink(p)
+                kept.append((st.st_mtime, st.st_size, p))
+        if max_bytes is None:
+            return
+        total = sum(size for _, size, _ in kept)
+        kept.sort()  # oldest first
+        for _, size, p in kept:
+            if total <= max_bytes:
+                break
+            self._unlink(p)
+            total -= size
 
     def _unlink(self, p: Path) -> None:
         try:
             p.unlink()
-            self._cached.discard(p.stem)
         except OSError:
-            pass
+            return
+        if self._cached.get(p.stem) == p.suffix[1:]:
+            del self._cached[p.stem]

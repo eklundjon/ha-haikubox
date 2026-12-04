@@ -306,7 +306,7 @@ async def test_headline_audio_caches_last_bird_when_bat_is_newest(
                 return self.url_for(wav_url)
             return None
 
-        async def async_prune(self, max_age_days: int, max_clips: int) -> None:
+        async def async_prune(self, max_age_days: int, max_bytes: int) -> None:
             return None
 
     c = _coordinator(hass, bat_support=True)
