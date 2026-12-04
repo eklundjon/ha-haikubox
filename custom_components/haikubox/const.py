@@ -20,9 +20,12 @@ IMAGES_BASE = "https://haikubox-images.s3.amazonaws.com"
 # a fresh install would 404 every cached URL until the next restart. Serving it
 # ourselves also keeps the integration out of the user's config/www. The cache
 # lives at config/<CACHE_DIR_NAME>/ and is exposed at <CACHE_URL_BASE>/...
-#   images: config/haikubox/<sp_code>.jpeg          → /haikubox/cache/<sp_code>.jpeg
-#   audio:  config/haikubox/audio/<serial>/<cid>.flac → /haikubox/cache/audio/<serial>/<cid>.flac
-CACHE_DIR_NAME = "haikubox"          # under hass.config.path(...)
+#   images: config/.haikubox_cache/<sp_code>.jpeg          → /haikubox/cache/<sp_code>.jpeg
+#   audio:  config/.haikubox_cache/audio/<serial>/<cid>.flac → /haikubox/cache/audio/<serial>/<cid>.flac
+# The name is one no user would pick, because removing the last box deletes
+# the whole folder. Versions up to 1.0.0 used config/haikubox (see
+# _migrate_cache_location).
+CACHE_DIR_NAME = ".haikubox_cache"   # under hass.config.path(...)
 CACHE_URL_BASE = "/haikubox/cache"   # static route serving the cache dir
 
 # How often to poll the API (seconds). User-tunable via the options flow as
@@ -146,7 +149,7 @@ DEFAULT_ABSENCE_DAYS = 30
 # Detection-audio cache. /detections carries a per-detection `wav` (a short FLAC)
 # as an AWS presigned URL that expires in ~1 hour, so to make "play the call"
 # robust (survive expiry + restarts, and keep the signed URL out of HA state) we
-# download clips to config/haikubox/audio/<serial>/ (namespaced per box, so
+# download clips to config/.haikubox_cache/audio/<serial>/ (namespaced per box, so
 # each box's retention window and clip cap are independent, and removing one
 # box's cache never touches another's) and serve them from the integration's
 # own static path (CACHE_URL_BASE).

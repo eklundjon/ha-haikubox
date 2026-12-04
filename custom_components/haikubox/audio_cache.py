@@ -46,7 +46,7 @@ class AudioCache:
 
     @staticmethod
     def dir_for(hass: HomeAssistant, serial: str) -> Path:
-        """The per-box audio cache directory (`config/haikubox/audio/<serial>`)."""
+        """The per-box audio cache directory (`config/.haikubox_cache/audio/<serial>`)."""
         return Path(hass.config.path(CACHE_DIR_NAME, "audio", serial))
 
     def __init__(

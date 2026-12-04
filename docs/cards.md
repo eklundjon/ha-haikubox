@@ -193,7 +193,7 @@ Audio is off by default because it downloads and processes recordings. Turn it o
 
 Once it's on:
 
-- Haikubox's links to recordings expire after about an hour, so the integration saves a copy of each clip under `config/haikubox/audio/<serial>/`.
+- Haikubox's links to recordings expire after about an hour, so the integration saves a copy of each clip under `config/.haikubox_cache/audio/<serial>/`.
 - Clips for the last detection and notable species are kept for 30 days. To keep clips for every detection, set **Audio: extra days to cache the full feed** to more than 0.
 - Detection clips are often very quiet, so each one is turned up (normalized) when it's saved.
 - A clip with no real sound in it gets no play button.
@@ -313,7 +313,7 @@ To see exactly what the card sees, go to **Developer Tools → States**, find th
 
 ### Photos show 🐦 instead of the bird
 
-The 🐦 placeholder means the photo didn't load. Photos are saved in `/config/haikubox/`. If that folder was deleted, it fills back up as the box hears each species again. If there's no saved copy, the card loads the photo from Haikubox's servers instead, so you'll only see 🐦 when both fail.
+The 🐦 placeholder means the photo didn't load. Photos are saved in `/config/.haikubox_cache/`. If that folder was deleted, it fills back up as the box hears each species again. If there's no saved copy, the card loads the photo from Haikubox's servers instead, so you'll only see 🐦 when both fail.
 
 ### "Custom element doesn't exist" after a restart
 
