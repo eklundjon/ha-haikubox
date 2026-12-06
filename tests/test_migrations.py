@@ -8,7 +8,6 @@ from unittest.mock import AsyncMock, patch
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.haikubox import (
     _migrate_cache_location,
@@ -21,6 +20,8 @@ from custom_components.haikubox.const import (
     CONF_SERIAL,
     DOMAIN,
 )
+
+from .ha_compat import MockConfigEntry
 
 SERIAL = "100000003d7c9f2b"
 
@@ -68,7 +69,7 @@ async def test_migrate_unique_ids_skips_on_collision(hass: HomeAssistant) -> Non
 
 
 def _clean_cache_dirs(hass: HomeAssistant) -> None:
-    # PHACC's testing_config dir persists between tests, so start clean.
+    # The HA test package's testing_config dir persists between tests, so start clean.
     for parts in (("haikubox",), ("www", "haikubox"), (CACHE_DIR_NAME,)):
         shutil.rmtree(Path(hass.config.path(*parts)), ignore_errors=True)
 
