@@ -306,7 +306,7 @@ Some details:
 
 - **Same URL, one module.** The resource and the extra-JS entry share a URL, so a page that has both runs each module once. Setup updates the resources before calling `add_extra_js_url`, so no page can get a new extra-JS URL alongside an old resource URL. If one ever does, `_defineElement` skips a tag that's already defined.
 - **Upgrades.** The first restart after an integration upgrade still has the old `?v=` in storage when the page loads, so that page runs the previous release's cards from cache until it's refreshed. That's the same as a dashboard left open across an upgrade (see "Cards show 🐦 instead of photos after an upgrade" in [troubleshooting.md](troubleshooting.md)), and better than no cards at all.
-- **What it doesn't cover.** A browser that has never loaded the cards (or has cleared its cache), and YAML-mode dashboards, whose resources are read-only to an integration. Both still need a refresh after a restart.
+- **What it doesn't cover.** A browser that has never loaded the cards (or has cleared its cache), and resources kept in YAML (`resource_mode: yaml`, or `mode: yaml` before HA 2026.12), which are read-only to an integration. Both still need a refresh after a restart.
 - **Writes.** Setup changes the resources only on a new install, on an upgrade, or to clean up a duplicate or a hand-added entry of the wrong type. Removing the last Haikubox deletes them.
 
 0.9.0 through 1.0.0-rc1 closed the gap differently: they copied a loader into `config/www`, which `/local` serves from the first request, and registered it as a resource. HACS review turned that down, because the user's `www` isn't ours to write to, the copy outlives an uninstall, and `/local` is served without authentication. [`legacy_card_loader.py`](../custom_components/haikubox/legacy_card_loader.py) deletes the file and that resource on every setup. 1.0.0rc2 shipped with no workaround at all, which is how the kiosk case turned up.
@@ -321,7 +321,7 @@ A second failure looks the same in the browser. HA's app bundle installs a scope
 - **Broken images.** A photo that fails to load is replaced with the 🐦 placeholder, so the browser's broken-image icon never shows.
 - **Relative time.** A 60-second timer, started in `connectedCallback`, rewrites just the "5m ago" text. There's no full re-render, so images don't flicker and open rows don't collapse.
 - **`setConfig` / `set hass` order.** HA normally calls `setConfig` before `set hass`, but during a dashboard reload `set hass` can come first. `_render` and `_handleTapAction` return early when there's no config yet, instead of throwing and leaving the card stuck on HA's error card.
-- **Loading twice.** If a card's JS runs twice on the same page (a cache hiccup during an upgrade, or a YAML dashboard that still lists the old loader), the second run skips `customElements.define` for elements that already exist and doesn't add a second card-picker entry.
+- **Loading twice.** If a card's JS runs twice on the same page (a cache hiccup during an upgrade, or YAML resources that still list the old loader), the second run skips `customElements.define` for elements that already exist and doesn't add a second card-picker entry.
 
 ## Automation events
 
