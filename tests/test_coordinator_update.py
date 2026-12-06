@@ -18,7 +18,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from multidict import CIMultiDict, CIMultiDictProxy
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 from yarl import URL
 
 from custom_components.haikubox.const import (
@@ -41,6 +40,7 @@ from custom_components.haikubox.sensor import (
 )
 
 from .coordinator_helpers import ENTRY_ID, make_coordinator
+from .ha_compat import MockConfigEntry
 
 _NOW = datetime.now(UTC)
 _TODAY = _NOW.date()

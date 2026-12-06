@@ -11,7 +11,6 @@ import pytest
 from homeassistant import config_entries
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.haikubox import config_flow
 from custom_components.haikubox.const import (
@@ -20,6 +19,8 @@ from custom_components.haikubox.const import (
     CONF_SERIAL,
     DOMAIN,
 )
+
+from .ha_compat import MockConfigEntry
 
 SERIAL = "100000003d7c9f2b"
 _DEVICE_INFO = "custom_components.haikubox.config_flow.async_get_device_info"

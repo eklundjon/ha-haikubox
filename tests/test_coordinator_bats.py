@@ -8,7 +8,6 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.haikubox import bats
 from custom_components.haikubox.const import (
@@ -20,6 +19,7 @@ from custom_components.haikubox.const import (
 )
 
 from .coordinator_helpers import ENTRY_ID, make_coordinator
+from .ha_compat import MockConfigEntry
 
 SERIAL = "E4B063BBB044"
 _NOW = datetime.now(UTC)

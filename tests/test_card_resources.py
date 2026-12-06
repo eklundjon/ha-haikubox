@@ -8,7 +8,6 @@ import pytest
 from homeassistant.components.lovelace.const import LOVELACE_DATA
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 import custom_components.haikubox as integration
 from custom_components.haikubox.card_resources import (
@@ -17,6 +16,8 @@ from custom_components.haikubox.card_resources import (
 )
 from custom_components.haikubox.const import CONF_SERIAL, DOMAIN
 from custom_components.haikubox.coordinator import HaikuboxCoordinator
+
+from .ha_compat import LOVELACE_YAML_RESOURCES, MockConfigEntry
 
 BIRD = "/haikubox/haikubox-bird-card.js"
 LIST = "/haikubox/haikubox-bird-list-card.js"
@@ -98,7 +99,7 @@ async def test_yaml_mode_is_left_alone(hass: HomeAssistant) -> None:
     # A YAML dashboard's resources are read-only to us, so it's skipped
     # without raising (troubleshooting.md covers that case).
     assert await async_setup_component(
-        hass, "lovelace", {"lovelace": {"mode": "yaml", "resources": []}}
+        hass, "lovelace", {"lovelace": {**LOVELACE_YAML_RESOURCES, "resources": []}}
     )
 
     await async_register_card_resources(hass, _urls("1.0.0"))

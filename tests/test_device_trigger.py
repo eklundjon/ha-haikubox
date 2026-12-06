@@ -8,7 +8,6 @@ from homeassistant.const import CONF_DEVICE_ID, CONF_DOMAIN, CONF_PLATFORM, CONF
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.setup import async_setup_component
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.haikubox import device_trigger
 from custom_components.haikubox.const import (
@@ -21,6 +20,8 @@ from custom_components.haikubox.const import (
     TRIGGER_TYPES,
     TRIGGER_UNUSUAL_VISITOR,
 )
+
+from .ha_compat import MockConfigEntry
 
 SERIAL = "100000003d7c9f2b"
 _ACTION_EVENT = "haikubox_test_action"
