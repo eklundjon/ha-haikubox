@@ -14,8 +14,10 @@ from homeassistant.core import HomeAssistant
 
 from .const import (
     AUDIO_AAC_BITRATE,
+    AUDIO_DETECTION_WINDOW_S,
     AUDIO_NORM_MAX_GAIN_DB,
     AUDIO_SILENCE_FLOOR_DB,
+    AUDIO_TRIM_PAD_S,
     CACHE_DIR_NAME,
     CACHE_URL_BASE,
     DEFAULT_AUDIO_NORM_TARGET,
@@ -30,23 +32,27 @@ class AudioCache:
     """Downloads detection audio clips and serves them from the
     integration's own static path (see CACHE_URL_BASE).
 
-    Haikubox's `/detections` `wav` is a FLAC behind an AWS *presigned* URL that
-    expires in ~1 hour. Caching the clip locally makes "play the call"
-    robust (survives expiry + restarts) and keeps the signed URL — which embeds
-    a temporary AWS token — out of HA state entirely (we serve a stable local
-    cache path instead).
+    Haikubox's `/detections` `wav` is a FLAC behind a *presigned* URL (AWS S3
+    or Backblaze B2) that expires in ~1 hour. Caching the clip locally makes
+    "play the call" robust (survives expiry + restarts) and keeps the signed
+    URL, which embeds a temporary credential, out of HA state entirely (we
+    serve a stable local cache path instead).
 
-    Clips are keyed by a hash of the S3 object *path* (the query/signature
-    changes every fetch, the path doesn't), so the same detection maps to the
-    same cached file across polls. Bounded by a retention window + a size cap;
-    an in-memory index of cached ids avoids re-downloading.
+    Clips are passed in as a clip reference (normalize.clip_ref): the `wav` URL,
+    with `#t=<offset>` appended when the detection starts partway into a longer
+    file. They're keyed by a hash of the object *path* plus that offset (the
+    query/signature changes every fetch, the path doesn't), so the same
+    detection maps to the same cached file across polls, and two detections
+    sharing one 30 s file get a clip each. Bounded by a retention window + a
+    size cap; an in-memory index of cached ids avoids re-downloading.
 
-    With ffmpeg, each clip is normalized and stored as AAC (`<cid>.m4a`). The
+    With ffmpeg, each clip is trimmed to the detection's window (see
+    AUDIO_TRIM_PAD_S), normalized, and stored as AAC (`<cid>.m4a`). The
     normalizing gain lifts the noise floor along with the call, and FLAC can't
-    compress noise: a normalized FLAC came out 5-6x the size of the raw clip
-    (about 1.6 MB for the 30 s clips some boxes send), where AAC at 64 kbps is about
-    a sixth of that. AAC also plays in iOS notifications, which FLAC doesn't.
-    Without ffmpeg (or if encoding fails) the raw FLAC is kept as `<cid>.flac`.
+    compress noise: a normalized FLAC came out 5-6x the size of the raw clip,
+    where AAC at 64 kbps is about a sixth of that. AAC also plays in iOS
+    notifications, which FLAC doesn't. Without ffmpeg (or if encoding fails)
+    the raw FLAC is kept, untrimmed, as `<cid>.flac`.
     Older versions stored normalized FLAC; async_convert_legacy re-encodes
     those (and any raw ones) to AAC in the background, and both kinds are
     indexed and served meanwhile.
@@ -126,12 +132,42 @@ class AudioCache:
         return f"{CACHE_URL_BASE}/audio/{self._serial}/{cid}.{self._cached[cid]}"
 
     @staticmethod
+    def split_ref(ref: str) -> tuple[str, float]:
+        """Split a clip reference into (download URL, offset in seconds).
+
+        The fragment is the first `#` (a signed query never holds a raw one).
+        A missing or unreadable `t=` means offset 0.
+        """
+        url, _, fragment = ref.partition("#")
+        offset = 0.0
+        for part in fragment.split("&"):
+            if part.startswith("t="):
+                try:
+                    offset = max(float(part[2:].split(",")[0]), 0.0)
+                except ValueError:
+                    offset = 0.0
+        return url, offset
+
+    @staticmethod
     def clip_id(wav_url: str | None) -> str | None:
-        """Stable id for a clip from its presigned URL (hash of the object path)."""
+        """Stable id for a clip from its reference: a hash of the object path,
+        plus the offset when there is one (offset 0 hashes the path alone, so
+        3 s clips keep the ids older versions gave them)."""
         if not wav_url:
             return None
-        path = urlparse(wav_url).path
-        return hashlib.sha1(path.encode()).hexdigest()[:16] if path else None
+        url, offset = AudioCache.split_ref(wav_url)
+        path = urlparse(url).path
+        if not path:
+            return None
+        key = f"{path}#t={offset:g}" if offset > 0 else path
+        return hashlib.sha1(key.encode()).hexdigest()[:16]
+
+    @staticmethod
+    def _window(offset: float) -> list[str]:
+        """ffmpeg input options that read only the detection's window."""
+        start = max(offset - AUDIO_TRIM_PAD_S, 0.0)
+        end = offset + AUDIO_DETECTION_WINDOW_S + AUDIO_TRIM_PAD_S
+        return ["-ss", f"{start:.3f}", "-t", f"{end - start:.3f}"]
 
     def url_for(self, wav_url: str | None) -> str | None:
         """Local cache URL if the clip is already cached, else None.
@@ -145,7 +181,13 @@ class AudioCache:
         return None
 
     async def async_fetch(self, wav_url: str | None) -> str | None:
-        """Download the clip if needed; return its cache URL (None on failure)."""
+        """Download the clip if needed; return its cache URL (None on failure).
+
+        `wav_url` is a clip reference (normalize.clip_ref). With ffmpeg, the
+        silence check, the gain and the stored clip all cover only the
+        detection's window, so a louder bird elsewhere in a shared 30 s file
+        doesn't set the level, and playback starts at the call.
+        """
         cid = self.clip_id(wav_url)
         if not cid:
             return None
@@ -153,9 +195,11 @@ class AudioCache:
             return self._clip_url(cid)
         if cid in self._silent:
             return None  # known to have no real signal; don't re-download
+        url, offset = self.split_ref(wav_url)
+        window = self._window(offset)
         src = self._dir / f"{cid}.src.flac"
         try:
-            async with self._session.get(wav_url) as resp:
+            async with self._session.get(url) as resp:
                 if resp.status != 200:
                     _LOGGER.debug("Audio clip fetch HTTP %s", resp.status)
                     return None
@@ -167,14 +211,14 @@ class AudioCache:
             return None
         ext = "flac"
         if self._ffmpeg:
-            peak = await self._measure_peak(src)
+            peak = await self._measure_peak(src, window)
             if peak is not None and peak < AUDIO_SILENCE_FLOOR_DB:
                 # No real signal — treat the clip as missing so the card shows no
                 # play button (better than a "Playing…" state with no output).
                 self._silent.add(cid)
                 await self._hass.async_add_executor_job(self._unlink, src)
                 return None
-            if await self._encode(src, cid, peak):
+            if await self._encode(src, cid, peak, window):
                 ext = _AAC_EXT
         await self._hass.async_add_executor_job(self._finish, src, cid, ext)
         self._cached[cid] = ext
@@ -229,7 +273,9 @@ class AudioCache:
             pass
         self._unlink(src)
 
-    async def _encode(self, src: Path, cid: str, peak: float | None) -> bool:
+    async def _encode(
+        self, src: Path, cid: str, peak: float | None, window: list[str] | None = None
+    ) -> bool:
         """Normalize the raw clip and encode it as AAC to `<cid>.m4a`.
 
         Detection clips are often very quiet, so faint calls are inaudible at the
@@ -237,7 +283,9 @@ class AudioCache:
         configured target (self._norm_target, so loud clips aren't blown out),
         capping the boost at AUDIO_NORM_MAX_GAIN_DB so a near-silent clip isn't
         amplified into full-scale noise. `peak` is the clip's measured max_volume
-        (dBFS) from async_fetch; without it the clip is encoded as is. ffmpeg's
+        (dBFS) from async_fetch; without it the clip is encoded as is. `window`
+        (from _window) trims the input to the detection; None keeps it all, as
+        for older clips, whose offset isn't known. ffmpeg's
         built-in AAC encoder is in every build, unlike libmp3lame or libopus.
         Returns False (leaving no output) if encoding fails.
         """
@@ -245,7 +293,7 @@ class AudioCache:
         tmp = self._dir / f"{cid}.tmp.{_AAC_EXT}"
         try:
             code = await self._run_ffmpeg(
-                "-y", "-i", str(src), "-af", f"volume={gain:.1f}dB",
+                "-y", *(window or []), "-i", str(src), "-af", f"volume={gain:.1f}dB",
                 "-c:a", "aac", "-b:a", AUDIO_AAC_BITRATE,
                 # moov atom up front, so a browser can start playing at once
                 "-movflags", "+faststart",
@@ -259,11 +307,12 @@ class AudioCache:
             await self._hass.async_add_executor_job(self._unlink, tmp)
             return False
 
-    async def _measure_peak(self, path: Path) -> float | None:
-        """Return the clip's max_volume in dBFS via ffmpeg volumedetect."""
+    async def _measure_peak(self, path: Path, window: list[str] | None = None) -> float | None:
+        """Return the clip's max_volume in dBFS via ffmpeg volumedetect, over
+        `window` (from _window) if given, else the whole file."""
         proc = await asyncio.create_subprocess_exec(
             self._ffmpeg, "-hide_banner", "-nostdin",
-            "-i", str(path), "-af", "volumedetect", "-f", "null", "-",
+            *(window or []), "-i", str(path), "-af", "volumedetect", "-f", "null", "-",
             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
         )
         _, stderr = await proc.communicate()

@@ -9,7 +9,7 @@ The integration only reads. It uses the public Haikubox API and the Haikubox ima
 | Endpoint | When | Auth | Response |
 |---|---|---|---|
 | `GET https://api.haikubox.com/haikubox/<serial>` | Setup and reconfigure; once per coordinator to get the box's time zone | None | `{ "haikuboxName": "<name>", "tz": "<IANA tz>", … }` |
-| `GET https://api.haikubox.com/haikubox/<serial>/detections?hours=24` | Once per poll | None | `{ "detections": [ {cn, sn, spCode, dt}, … ] }` |
+| `GET https://api.haikubox.com/haikubox/<serial>/detections?hours=24` | Once per poll | None | `{ "detections": [ {cn, sn, spCode, dt, wav, offset}, … ] }` |
 | `GET https://api.haikubox.com/haikubox/<serial>/daily-count?date=<YYYY-MM-DD>` | Newly finished days each poll, plus a one-time history download | None | `[ { "bird": "<name>", "count": <int> }, … ]`, or `404` for days before the box was installed |
 | `GET https://haikubox-images.s3.amazonaws.com/<sp_code>.jpeg` | Once per species | None | JPEG |
 
@@ -112,6 +112,15 @@ Both the integration's clock and `dt` are in UTC. `dt` is parsed with `datetime.
 One `/detections` call per poll, so 144 a day per box at the default 10 minutes. The interval can be anything from 5 to 60 minutes (see [advanced.md](advanced.md)). On top of that there's about one `/daily-count` call a day once history is downloaded, and one image per species, ever.
 
 A new install also downloads its history. It fetches `RARITY_BACKFILL_CHUNK` (30) days per poll until it has a year, then `HISTORY_BACKFILL_CHUNK` (10) days per poll for anything older, with `BACKFILL_REQUEST_DELAY` between requests, back to the day the box was installed. The first year takes an hour or two and older history longer.
+
+### Audio clips
+
+Each item's `wav` is a presigned URL to a FLAC recording, good for about an hour, and `offset` is where the detection starts inside that file, in seconds. The files come in two shapes, roughly by box generation:
+
+- 16-character serials: one 3-second file per detection on AWS S3, `offset` always 0.
+- 12-character serials and bird-and-bat boxes: 30-second files on Backblaze B2, named `<serial>_<epoch>.flac`, which several detections can share. `offset` points at the 3-second window BirdNET flagged. (Bat clips on those boxes are 3 seconds at 192 kHz, `offset` 0.)
+
+`clip_ref` in [`normalize.py`](../custom_components/haikubox/normalize.py) appends a positive `offset` to the URL as a media fragment (`…flac?…#t=14`), so it travels with `wav` through the coordinator without a second field. [`audio_cache.py`](../custom_components/haikubox/audio_cache.py) splits it off before downloading, then has ffmpeg measure the peak and encode only that window plus a second either side (`AUDIO_TRIM_PAD_S`). The cache key is the object path plus the offset, so two detections in one file get a clip each. With offset 0 the key is the path alone, the same as before trimming existed. Without ffmpeg the whole file is kept, untrimmed.
 
 ## `GET /haikubox/<serial>/daily-count?date=<YYYY-MM-DD>`: daily counts
 

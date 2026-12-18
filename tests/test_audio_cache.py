@@ -71,6 +71,30 @@ def test_clip_id_none_for_missing_url() -> None:
     assert AudioCache.clip_id("") is None
 
 
+def test_clip_id_offset_zero_matches_plain_url() -> None:
+    # 3 s clips (offset 0, no fragment) keep the ids older versions gave them.
+    base = "https://s3.amazonaws.com/box/clip.flac?sig=A"
+    assert AudioCache.clip_id(f"{base}#t=0") == AudioCache.clip_id(base)
+    assert AudioCache.clip_id(f"{base}#t=junk") == AudioCache.clip_id(base)
+
+
+def test_clip_id_separates_detections_sharing_a_file() -> None:
+    base = "https://s3.us-east-005.backblazeb2.com/b/box_1797544670.flac"
+    a = AudioCache.clip_id(f"{base}?sig=A#t=25.25")
+    b = AudioCache.clip_id(f"{base}?sig=A#t=26.5")
+    assert len({a, b, AudioCache.clip_id(f"{base}?sig=A")}) == 3
+    assert AudioCache.clip_id(f"{base}?sig=B#t=25.25") == a  # signature still ignored
+
+
+def test_split_ref() -> None:
+    url = "https://h/b/c.flac?X-Amz-Signature=abc"
+    assert AudioCache.split_ref(f"{url}#t=14") == (url, 14.0)
+    assert AudioCache.split_ref(f"{url}#t=2.75,5.75") == (url, 2.75)  # start,end form
+    assert AudioCache.split_ref(url) == (url, 0.0)
+    assert AudioCache.split_ref(f"{url}#t=-4") == (url, 0.0)
+    assert AudioCache.split_ref(f"{url}#t=") == (url, 0.0)
+
+
 def test_url_for_only_when_cached(hass: HomeAssistant) -> None:
     cache = AudioCache(hass, None, SERIAL)
     wav = "https://s3.amazonaws.com/box/clip.flac?sig=x"
@@ -162,22 +186,27 @@ class _Resp:
 class _Session:
     def __init__(self, body: bytes = b"raw-flac", status: int = 200) -> None:
         self.body, self.status, self.calls = body, status, 0
+        self.urls: list[str] = []
 
     def get(self, url: str) -> _Resp:
         self.calls += 1
+        self.urls.append(url)
         return _Resp(self.status, self.body)
 
 
 def _cache(hass: HomeAssistant, serial: str, *, ffmpeg: str | None, peak: float | None,
            encode_ok: bool = True) -> tuple[AudioCache, list[tuple[str, ...]], _Session]:
     """An AudioCache whose ffmpeg calls are faked: peak is what volumedetect
-    reports, and the encode writes a stand-in AAC file unless encode_ok is False."""
+    reports (the windows it was asked about go in cache.measured), and the encode
+    writes a stand-in AAC file unless encode_ok is False."""
     session = _Session()
     cache = AudioCache(hass, session, serial, ffmpeg_bin=ffmpeg, norm_target_db=-3)
     _fresh_dir(cache._dir)
     runs: list[tuple[str, ...]] = []
+    cache.measured = []
 
-    async def measure(path: Path) -> float | None:
+    async def measure(path: Path, window: list[str] | None = None) -> float | None:
+        cache.measured.append(window)
         return peak
 
     async def run(*args: str) -> int:
@@ -247,6 +276,102 @@ async def test_fetch_cached_clip_skips_download(hass: HomeAssistant) -> None:
     first = await cache.async_fetch(_WAV)
     assert await cache.async_fetch(_WAV) == first
     assert session.calls == 1
+
+
+_SHARED = "https://s3.us-east-005.backblazeb2.com/b/box_1797571100.flac?X-Amz-Signature=x"
+
+
+def _input_window(args: tuple[str, ...] | list[str]) -> tuple[str, str]:
+    """The -ss/-t pair, which must come before -i to trim the input."""
+    args = list(args)
+    i = args.index("-i")
+    assert args.index("-ss") < i and args.index("-t") < i
+    return args[args.index("-ss") + 1], args[args.index("-t") + 1]
+
+
+async def test_fetch_trims_to_the_detection_window(hass: HomeAssistant) -> None:
+    cache, runs, session = _cache(hass, "aaaaaaaaaaaaaab8", ffmpeg="ffmpeg", peak=-40.0)
+
+    assert await cache.async_fetch(f"{_SHARED}#t=14") is not None
+
+    assert session.urls == [_SHARED]  # the fragment is never sent
+    (args,) = runs
+    assert _input_window(args) == ("13.000", "5.000")  # 1 s either side of 14-17
+    (window,) = cache.measured
+    assert _input_window([*window, "-i"]) == ("13.000", "5.000")  # peak over the same span
+
+
+async def test_fetch_window_starts_no_earlier_than_zero(hass: HomeAssistant) -> None:
+    cache, runs, _ = _cache(hass, "aaaaaaaaaaaaaab9", ffmpeg="ffmpeg", peak=-40.0)
+    await cache.async_fetch(f"{_SHARED}#t=0.5")
+    assert _input_window(runs[0]) == ("0.000", "4.500")
+    # A 3 s clip at offset 0 keeps all of it.
+    await cache.async_fetch(_WAV)
+    assert _input_window(runs[1]) == ("0.000", "4.000")
+
+
+async def test_fetch_caches_each_detection_in_a_shared_file(hass: HomeAssistant) -> None:
+    cache, _, session = _cache(hass, "aaaaaaaaaaaaaaba", ffmpeg="ffmpeg", peak=-40.0)
+    a = await cache.async_fetch(f"{_SHARED}#t=25.25")
+    b = await cache.async_fetch(f"{_SHARED}#t=6.5")
+    assert a != b
+    assert len(list(cache._dir.glob("*.m4a"))) == 2
+    assert session.calls == 2
+    assert cache.url_for(f"{_SHARED}#t=6.5") == b
+
+
+async def test_convert_legacy_does_not_trim(hass: HomeAssistant) -> None:
+    # An older clip's offset is unknown, so it's re-encoded whole.
+    cache, runs = await _legacy_cache(hass, "aaaaaaaaaaaaaac5", ffmpeg="ffmpeg", peak=-3.0)
+    await cache.async_convert_legacy(pause=0)
+    assert runs and all("-ss" not in r for r in runs)
+    assert cache.measured == [None, None]
+
+
+async def _make_flac(ffmpeg: str, path: Path, graph: str, seconds: int, rate: int) -> None:
+    proc = await asyncio.create_subprocess_exec(
+        ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
+        "-f", "lavfi", "-i", f"anoisesrc=amplitude=0.0002:duration={seconds}:sample_rate={rate}",
+        "-filter_complex", graph, "-c:a", "flac", str(path),
+    )
+    assert await proc.wait() == 0
+
+
+async def _duration(ffmpeg: str, path: Path) -> float:
+    proc = await asyncio.create_subprocess_exec(
+        ffmpeg, "-hide_banner", "-nostdin", "-i", str(path), "-f", "null", "-",
+        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+    )
+    _, err = await proc.communicate()
+    stamp = [ln for ln in err.decode().split("time=") if ln[:2].isdigit()][-1][:11]
+    h, m, sec = stamp.split(":")
+    return int(h) * 3600 + int(m) * 60 + float(sec)
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+async def test_real_ffmpeg_trims_a_shared_30s_file(hass: HomeAssistant) -> None:
+    """A 30 s file with a call only at 20-23 s: offset 20 gives a ~5 s clip with
+    the call in it; offset 5 is just the noise floor, so it's dropped as silent."""
+    ffmpeg = shutil.which("ffmpeg")
+    src_dir = _fresh_dir(Path(hass.config.path("ffmpeg_src_shared")))
+    raw = src_dir / "shared.flac"
+    await _make_flac(
+        ffmpeg, raw,
+        "sine=frequency=3000:duration=3:sample_rate=24000,volume=-25dB,adelay=20000[call];"
+        "[0][call]amix=inputs=2:duration=first:normalize=0",
+        30, 24000,
+    )
+    cache = AudioCache(hass, _Session(body=raw.read_bytes()), "aaaaaaaaaaaaaabb", ffmpeg_bin=ffmpeg)
+    _fresh_dir(cache._dir)
+
+    url = await cache.async_fetch(f"{_SHARED}#t=20")
+    assert url is not None and url.endswith(".m4a")
+    out = cache._dir / Path(url).name
+    assert 4.5 < await _duration(ffmpeg, out) < 5.5
+    peak = await cache._measure_peak(out)
+    assert peak is not None and peak > -10  # the call, normalized
+
+    assert await cache.async_fetch(f"{_SHARED}#t=5") is None  # nothing but the floor
 
 
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
