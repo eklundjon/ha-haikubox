@@ -116,12 +116,13 @@ class HaikuboxApiClient:
     async def fetch_daily_count(self, date_str: str) -> dict[str, int] | None:
         """One calendar day's per-species counts as {species: count}.
 
-        Returns **None only for a 404** — a date before the box existed, the
-        backfill floor signal. A 200 with an empty or unparseable body returns
-        `{}` ("the day exists, just no data"), which the backfill treats as a
-        recorded no-data day rather than a floor hit. This distinction is what
-        lets an in-history outage gap (offline days) be told apart from the
-        pre-install void.
+        Returns **None for a 404**, which the API gives for any day with no
+        detections ("No detections for this date."): a date before the box
+        existed, a day it was offline, or today before its first detection. So
+        a 404 alone can't tell the install date from an outage; the backfill
+        tells them apart by counting consecutive 404s (BACKFILL_STOP_AFTER_404).
+        A 200 with an empty or unparseable body returns `{}`. The API hasn't
+        been seen to send one, but the backfill would store it as a no-data day.
         """
         url = f"{API_BASE}/haikubox/{self._serial}/daily-count"
         async with self._session.get(url, params={"date": date_str}) as resp:

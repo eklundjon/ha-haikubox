@@ -126,13 +126,14 @@ ACTIVITY_BASELINE_DAYS = 30
 # tail (which only feeds future trend features, not rarity scoring).
 RARITY_BACKFILL_CHUNK = 30   # while the trailing RARITY_WINDOW_DAYS isn't covered
 HISTORY_BACKFILL_CHUNK = 10  # once rarity is covered, for the remaining lifetime
-# Treat this many consecutive 404s (days that pre-date the box) while extending
-# older than all known data as the pre-install floor, and stop the deep
-# backfill. The count persists across polls and only the older-than-known
-# extension feeds it — gaps *inside* the known date range are recorded as empty
-# and never counted. Generous enough to walk through a realistic multi-day
-# outage and resume on real data beyond it. (The API gives no install date to
-# anchor to — see _ensure_daily_counts.)
+# Treat this many consecutive 404s while extending older than all known data as
+# the pre-install floor, and stop the deep backfill. The count persists across
+# polls and only the older-than-known extension feeds it — gaps *inside* the
+# known date range are recorded as empty and never counted. The API returns 404
+# for any day with no detections, so an outage looks the same as the days before
+# install; 14 is generous enough to walk through a realistic multi-day outage and
+# resume on real data beyond it. (The API gives no install date to anchor to —
+# see _ensure_daily_counts.)
 BACKFILL_STOP_AFTER_404 = 14
 # Politeness delay (seconds) between consecutive backfill requests, so a fresh
 # install's chunk of historical fetches doesn't burst the API and trip a rate
