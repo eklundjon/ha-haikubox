@@ -126,13 +126,14 @@ ACTIVITY_BASELINE_DAYS = 30
 # tail (which only feeds future trend features, not rarity scoring).
 RARITY_BACKFILL_CHUNK = 30   # while the trailing RARITY_WINDOW_DAYS isn't covered
 HISTORY_BACKFILL_CHUNK = 10  # once rarity is covered, for the remaining lifetime
-# Treat this many consecutive 404s (days that pre-date the box) while extending
-# older than all known data as the pre-install floor, and stop the deep
-# backfill. The count persists across polls and only the older-than-known
-# extension feeds it — gaps *inside* the known date range are recorded as empty
-# and never counted. Generous enough to walk through a realistic multi-day
-# outage and resume on real data beyond it. (The API gives no install date to
-# anchor to — see _ensure_daily_counts.)
+# Treat this many consecutive 404s while extending older than all known data as
+# the pre-install floor, and stop the deep backfill. The count persists across
+# polls and only the older-than-known extension feeds it — gaps *inside* the
+# known date range are recorded as empty and never counted. The API returns 404
+# for any day with no detections, so an outage looks the same as the days before
+# install; 14 is generous enough to walk through a realistic multi-day outage and
+# resume on real data beyond it. (The API gives no install date to anchor to —
+# see _ensure_daily_counts.)
 BACKFILL_STOP_AFTER_404 = 14
 # Politeness delay (seconds) between consecutive backfill requests, so a fresh
 # install's chunk of historical fetches doesn't burst the API and trip a rate
@@ -147,10 +148,16 @@ BACKFILL_REQUEST_DELAY = 0.25
 CONF_ABSENCE_DAYS = "absence_days"
 DEFAULT_ABSENCE_DAYS = 30
 
-# Detection-audio cache. /detections carries a per-detection `wav` (a FLAC: 3 s at
-# 48 kHz from boxes with a 16-character serial, 30 s at 24 kHz from the one
-# 12-character box seen so far)
-# as an AWS presigned URL that expires in ~1 hour, so to make "play the call"
+# Detection-audio cache. /detections carries a per-detection `wav` (a FLAC) as a
+# presigned URL that expires in ~1 hour. Two shapes seen so far:
+#   * 16-character serials: AWS S3, one 3 s 48 kHz file per detection, offset 0.
+#   * 12-character serials and bat-edition boxes: Backblaze B2, 30 s 24 kHz files
+#     (`<serial>_<epoch>.flac`) that several detections can share; `offset` is
+#     where the detection's 3 s window starts inside the file. (Bat clips there
+#     are 3 s at 192 kHz, offset 0.)
+# normalize.clip_ref carries the offset as a `#t=<s>` fragment on the `wav`
+# string, and the cache trims each clip to that window plus AUDIO_TRIM_PAD_S each
+# side. So to make "play the call"
 # robust (survive expiry + restarts, and keep the signed URL out of HA state) we
 # download clips to config/.haikubox_cache/audio/<serial>/ (namespaced per box, so
 # each box's retention window and size cap are independent, and removing one
@@ -163,8 +170,14 @@ DEFAULT_ABSENCE_DAYS = 30
 #   * FULL — opt-in via CONF_AUDIO_CACHE_DAYS (days; default 0 = off): also cache
 #     the whole recent feed for that many days (power users; far heavier download).
 # MAX_AUDIO_BYTES caps each box's cache; past it the oldest clips go first. A
-# normalized AAC clip is ~25 KB (3 s) or ~240 KB (30 s), so headline clips for 30
-# days come to roughly 20-250 MB a box.
+# normalized AAC clip is ~25 KB (3 s) or ~40 KB (a 5 s window trimmed from a 30 s
+# file), so headline clips for 30 days come to roughly 20-40 MB a box.
+#
+# BirdNET scores 3 s windows; AUDIO_TRIM_PAD_S of context either side keeps a
+# call that straddles the window edge. Without ffmpeg the whole file is kept.
+AUDIO_DETECTION_WINDOW_S = 3.0
+AUDIO_TRIM_PAD_S = 1.0
+
 # Master switch for the whole audio feature. Downloading, normalizing (ffmpeg),
 # caching and pruning clips is non-trivial background work + disk, so it's
 # opt-in: off by default, no audio work happens and no play buttons render until

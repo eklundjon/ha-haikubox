@@ -1197,7 +1197,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
           2. **Extend older** than the oldest known day (deep backfill) via a
              persisted cursor, stopping at the pre-install floor. Only 404s
              *here* count toward the floor (`_backfill_misses`, persisted across
-             polls); an empty day resets the count and a real-data day records.
+             polls); a day with data records and resets the count.
 
         Because the cursor advances regardless of result, a 404-gap larger than
         one poll's budget never stalls the walk; because gaps inside the known
@@ -1247,7 +1247,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 while budget > 0 and self._backfill_misses < BACKFILL_STOP_AFTER_404:
                     res = await self._fetch_daily_count(cur.isoformat())
                     budget -= 1
-                    if res is None:                       # 404 → pre-install (or a 404 gap)
+                    if res is None:                       # 404 → no detections: pre-install or offline
                         self._backfill_misses += 1
                     else:                                  # {} or data → the day exists
                         self._daily_counts[cur.isoformat()] = res

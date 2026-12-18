@@ -9,7 +9,7 @@ The integration only reads. It uses the public Haikubox API and the Haikubox ima
 | Endpoint | When | Auth | Response |
 |---|---|---|---|
 | `GET https://api.haikubox.com/haikubox/<serial>` | Setup and reconfigure; once per coordinator to get the box's time zone | None | `{ "haikuboxName": "<name>", "tz": "<IANA tz>", … }` |
-| `GET https://api.haikubox.com/haikubox/<serial>/detections?hours=24` | Once per poll | None | `{ "detections": [ {cn, sn, spCode, dt}, … ] }` |
+| `GET https://api.haikubox.com/haikubox/<serial>/detections?hours=24` | Once per poll | None | `{ "detections": [ {cn, sn, spCode, dt, wav, offset}, … ] }` |
 | `GET https://api.haikubox.com/haikubox/<serial>/daily-count?date=<YYYY-MM-DD>` | Newly finished days each poll, plus a one-time history download | None | `[ { "bird": "<name>", "count": <int> }, … ]`, or `404` for days before the box was installed |
 | `GET https://haikubox-images.s3.amazonaws.com/<sp_code>.jpeg` | Once per species | None | JPEG |
 
@@ -113,16 +113,25 @@ One `/detections` call per poll, so 144 a day per box at the default 10 minutes.
 
 A new install also downloads its history. It fetches `RARITY_BACKFILL_CHUNK` (30) days per poll until it has a year, then `HISTORY_BACKFILL_CHUNK` (10) days per poll for anything older, with `BACKFILL_REQUEST_DELAY` between requests, back to the day the box was installed. The first year takes an hour or two and older history longer.
 
+### Audio clips
+
+Each item's `wav` is a presigned URL to a FLAC recording, good for about an hour, and `offset` is where the detection starts inside that file, in seconds. The files come in two shapes, roughly by box generation:
+
+- 16-character serials: one 3-second file per detection on AWS S3, `offset` always 0.
+- 12-character serials and bird-and-bat boxes: 30-second files on Backblaze B2, named `<serial>_<epoch>.flac`, which several detections can share. `offset` points at the 3-second window BirdNET flagged. (Bat clips on those boxes are 3 seconds at 192 kHz, `offset` 0.)
+
+`clip_ref` in [`normalize.py`](../custom_components/haikubox/normalize.py) appends a positive `offset` to the URL as a media fragment (`…flac?…#t=14`), so it travels with `wav` through the coordinator without a second field. [`audio_cache.py`](../custom_components/haikubox/audio_cache.py) splits it off before downloading, then has ffmpeg measure the peak and encode only that window plus a second either side (`AUDIO_TRIM_PAD_S`). The cache key is the object path plus the offset, so two detections in one file get a clip each. With offset 0 the key is the path alone, the same as before trimming existed. Without ffmpeg the whole file is kept, untrimmed.
+
 ## `GET /haikubox/<serial>/daily-count?date=<YYYY-MM-DD>`: daily counts
 
 **Code:** `HaikuboxApiClient.fetch_daily_count` in [`api.py`](../custom_components/haikubox/api.py), called through `_fetch_daily_count` and driven by `_ensure_daily_counts`.
 
-Returns one calendar day's count per species as `[{bird, count}]`. The useful part is that it accepts any past `date`, so the integration can build its own rolling 12-month rarity baseline. The alternative, `/yearly-count`, covers the calendar year: it resets every January 1st, and rarity drifts as the year goes on.
+Returns one calendar day's count per species as `[{bird, count}]`. A day with no detections returns `404` ("No detections for this date."), not an empty list: before the box existed, a day it was offline, and today before the first detection all look the same. The useful part is that it accepts any past `date`, so the integration can build its own rolling 12-month rarity baseline. The alternative, `/yearly-count`, covers the calendar year: it resets every January 1st, and rarity drifts as the year goes on.
 
 **Storage.** Daily counts are saved in `.storage/haikubox.<serial>.daily_counts` as `{ "YYYY-MM-DD": { species: count } }`. Only finished days are stored, and they're kept for the life of the box. Each poll, `_ensure_daily_counts`:
 
 1. Fetches any days that have finished since the last run, newest first, until it reaches days it already has.
-2. Fetches older history toward the install date, `RARITY_BACKFILL_CHUNK` (30) days per poll until `RARITY_WINDOW_DAYS` is covered, then `HISTORY_BACKFILL_CHUNK` (10) per poll, spaced by `BACKFILL_REQUEST_DELAY`. A `404` means the box didn't exist yet. After `BACKFILL_STOP_AFTER_404` (14) 404s in a row older than anything stored, the download is marked complete. Fourteen is enough to get past an outage of several days and keep going.
+2. Fetches older history toward the install date, `RARITY_BACKFILL_CHUNK` (30) days per poll until `RARITY_WINDOW_DAYS` is covered, then `HISTORY_BACKFILL_CHUNK` (10) per poll, spaced by `BACKFILL_REQUEST_DELAY`. A `404` usually means the box didn't exist yet, but an offline day looks the same. After `BACKFILL_STOP_AFTER_404` (14) 404s in a row older than anything stored, the download is marked complete. Fourteen is enough to get past an outage of several days and keep going.
 3. Saves once if anything changed. A `try/finally` keeps partial progress if a download is interrupted. Once history is complete, that's about one write a day.
 
 **Scoring.** `_rebuild_baseline` adds up the last `RARITY_WINDOW_DAYS` (365) of stored counts and turns them into a species → rank map with `_ranks_from_counts`. Rarity is the rank divided by the number of species: ranked 50th of 200 scores 0.25. A species that isn't in the map scores 1.0, the same as the rarest species that is. Because the window rolls, a species' score doesn't jump at New Year.

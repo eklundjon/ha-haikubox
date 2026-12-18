@@ -307,13 +307,16 @@ async def test_audio_downloaded_before_events_fire(hass: HomeAssistant) -> None:
     class _FakeAudio:
         def __init__(self) -> None:
             self.cached: dict[str, str] = {}
+            self.fetched: list[str] = []
 
         def url_for(self, wav_url: str | None) -> str | None:
             return self.cached.get(wav_url or "")
 
         async def async_fetch(self, wav_url: str | None) -> str | None:
             if wav_url:
-                url = f"/haikubox/cache/audio/{serial}/{wav_url.rsplit('/', 1)[-1]}"
+                self.fetched.append(wav_url)
+                name = wav_url.rsplit('/', 1)[-1].partition("#")[0]
+                url = f"/haikubox/cache/audio/{serial}/{name}"
                 self.cached[wav_url] = url
                 return url
             return None
@@ -332,7 +335,8 @@ async def test_audio_downloaded_before_events_fire(hass: HomeAssistant) -> None:
     _seed_history(c)
     c._seen_species = {"American Robin": "2026-01-01", "Northern Cardinal": "2026-01-01", "Barred Owl": "2026-01-01"}
     c._prev_recent_species = set()
-    c._audio = _FakeAudio()
+    audio = _FakeAudio()
+    c._audio = audio
     c._audio_enabled = True
 
     robin_wav = "https://example.com/robin.flac"
@@ -343,7 +347,8 @@ async def test_audio_downloaded_before_events_fire(hass: HomeAssistant) -> None:
         return {
             "detections": [
                 {"cn": "American Robin", "sn": "Turdus migratorius", "spCode": "amerob", "dt": _iso(5), "wav": robin_wav},
-                {"cn": "Northern Cardinal", "sn": "Cardinalis cardinalis", "spCode": "norcar", "dt": _iso(10), "wav": cardinal_wav},
+                # Partway into a shared 30 s file: the offset rides along as #t=.
+                {"cn": "Northern Cardinal", "sn": "Cardinalis cardinalis", "spCode": "norcar", "dt": _iso(10), "wav": cardinal_wav, "offset": 14.0},
                 {"cn": "Carolina Wren", "sn": "Thryothorus ludovicianus", "spCode": "carwre", "dt": _iso(12), "wav": wren_wav},
                 {"cn": "Barred Owl", "sn": "Strix varia", "spCode": "brdowl", "dt": _iso(300)},
             ]
@@ -367,6 +372,8 @@ async def test_audio_downloaded_before_events_fire(hass: HomeAssistant) -> None:
     assert by_type[TRIGGER_NEW_SPECIES]["audio_url"] == f"/haikubox/cache/audio/{serial}/wren.flac"
     assert by_type[TRIGGER_WATCHED_SPECIES]["species"] == "Northern Cardinal"
     assert by_type[TRIGGER_WATCHED_SPECIES]["audio_url"] == f"/haikubox/cache/audio/{serial}/cardinal.flac"
+    assert f"{cardinal_wav}#t=14" in audio.fetched
+    assert wren_wav in audio.fetched  # offset absent: the plain URL, as before
 
 
 @pytest.mark.parametrize(("converted", "refreshes"), [(3, 1), (0, 0)])
