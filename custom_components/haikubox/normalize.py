@@ -64,6 +64,27 @@ def _filter_by_dt(raw: Any, threshold: datetime) -> list[dict[str, Any]]:
     return out
 
 
+def clip_ref(item: dict[str, Any]) -> str | None:
+    """A detection's clip reference: its `wav` URL, plus `#t=<offset>` when the
+    detection starts partway into the file.
+
+    Some boxes send one 30 s file shared by several detections, with `offset`
+    marking where each detection's window starts (see the audio notes in
+    const.py). A URL fragment (W3C media-fragment syntax) carries that through
+    the coordinator's `wav` plumbing unchanged; AudioCache splits it off before
+    downloading and trims to the window. Offset 0 adds nothing, so 3 s clips keep
+    the same reference (and cache id) as before.
+    """
+    wav = item.get("wav")
+    if not wav or not isinstance(wav, str):
+        return None
+    try:
+        offset = float(item.get("offset") or 0)
+    except (TypeError, ValueError):
+        offset = 0.0
+    return f"{wav}#t={offset:g}" if offset > 0 else wav
+
+
 def _latest_wav_by_species(raw: Any) -> dict[str, str]:
     """Map species code → the `wav` (presigned clip URL) of its most-recent
     detection in the raw payload. Per-species records resolve audio against
@@ -76,7 +97,7 @@ def _latest_wav_by_species(raw: Any) -> dict[str, str]:
         if not isinstance(item, dict):
             continue
         code = item.get("spCode")
-        wav = item.get("wav")
+        wav = clip_ref(item)
         if not code or not wav or code == "soundscape":
             continue
         dt = item.get("dt") or ""
@@ -378,7 +399,7 @@ def _build_recent_events(
             "sp_code": sp_code,
             "image_url": image_url_for(sp_code),
             "last_seen": dt_str,
-            "wav": item.get("wav"),  # transient; resolved to audio_url in _with_links
+            "wav": clip_ref(item),  # transient; resolved to audio_url in _with_links
             "rarity_score": round(rank / denom, 4),
             "yearly_rank": rank,
         })
