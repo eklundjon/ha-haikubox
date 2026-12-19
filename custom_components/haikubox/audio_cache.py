@@ -206,7 +206,7 @@ class AudioCache:
                 data = await resp.read()
             async with aiofiles.open(src, "wb") as f:
                 await f.write(data)
-        except (aiohttp.ClientError, OSError) as err:
+        except (aiohttp.ClientError, OSError) as err:  # OSError covers TimeoutError
             _LOGGER.debug("Could not cache audio clip: %s", err)
             return None
         ext = "flac"

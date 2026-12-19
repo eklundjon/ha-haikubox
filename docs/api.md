@@ -8,7 +8,7 @@ The integration only reads. It uses the public Haikubox API and the Haikubox ima
 
 | Endpoint | When | Auth | Response |
 |---|---|---|---|
-| `GET https://api.haikubox.com/haikubox/<serial>` | Setup and reconfigure; once per coordinator to get the box's time zone | None | `{ "haikuboxName": "<name>", "tz": "<IANA tz>", … }` |
+| `GET https://api.haikubox.com/haikubox/<serial>` | Setup and reconfigure; for the box's time zone, until a poll gets one (once a day while the reply has no usable zone) | None | `{ "haikuboxName": "<name>", "tz": "<IANA tz>", … }` |
 | `GET https://api.haikubox.com/haikubox/<serial>/detections?hours=24` | Once per poll | None | `{ "detections": [ {cn, sn, spCode, dt, wav, offset}, … ] }` |
 | `GET https://api.haikubox.com/haikubox/<serial>/daily-count?date=<YYYY-MM-DD>` | Newly finished days each poll, plus a one-time history download | None | `[ { "bird": "<name>", "count": <int> }, … ]`, or `404` for days before the box was installed |
 | `GET https://haikubox-images.s3.amazonaws.com/<sp_code>.jpeg` | Once per species | None | JPEG |
@@ -136,7 +136,7 @@ Returns one calendar day's count per species as `[{bird, count}]`. A day with no
 
 **Scoring.** `_rebuild_baseline` adds up the last `RARITY_WINDOW_DAYS` (365) of stored counts and turns them into a species → rank map with `_ranks_from_counts`. Rarity is the rank divided by the number of species: ranked 50th of 200 scores 0.25. A species that isn't in the map scores 1.0, the same as the rarest species that is. Because the window rolls, a species' score doesn't jump at New Year.
 
-**Failures.** `_async_setup` loads `_daily_counts` and rebuilds the baseline at startup, so rarity works right away after a restart. A `404` or empty response means no data for that day and isn't an error. A `429` or 5xx during the history download stops the download until the next poll, and doesn't count toward the 404 limit, so a rate limit can't be mistaken for the install date. The only case that raises `UpdateFailed` is a brand-new install whose very first download finds nothing. The sensors are unavailable until Home Assistant's automatic retry succeeds.
+**Failures.** `_async_setup` loads `_daily_counts` and rebuilds the baseline at startup, so rarity works right away after a restart. A `404` or empty response means no data for that day and isn't an error. Any other failure during the history download (a `429`, a 5xx, a timeout, a connection error) stops the download until the next poll, and doesn't count toward the 404 limit, so a rate limit or an outage on Haikubox's side can't be mistaken for the install date. The only case that raises `UpdateFailed` is a brand-new install whose very first download finds nothing. The sensors are unavailable until Home Assistant's automatic retry succeeds.
 
 ## Images
 
@@ -171,18 +171,19 @@ The poll interval and recent window are in the options flow's **Advanced** secti
 
 | Failure | What happens |
 |---|---|
-| `/detections` raises `aiohttp.ClientError` | `_async_update_data` raises `UpdateFailed`, and sensors are unavailable until the next good poll |
+| `/detections` fails (connection error, timeout, error status, or a reply that isn't a JSON object) | `_async_update_data` raises `UpdateFailed`, and sensors are unavailable until the next good poll |
 | `/detections` fails with a `Retry-After` header (usually a `429`) | Same, and on Home Assistant 2025.12 and later the next poll waits as long as the header asks, capped at an hour. A delay shorter than the poll interval is ignored, since Home Assistant would otherwise poll sooner than usual. |
 | `/daily-count` returns `404` | No data for that day, or the box didn't exist yet. Not an error. |
-| `/daily-count` returns `429` or 5xx during history download | Download stops until the next poll, progress is saved, the 404 count isn't advanced |
-| `/daily-count` connection error during history download, with saved history | Warning logged, baseline rebuilt from saved history, download retried next poll |
+| `/daily-count` fails during history download (`429`, 5xx, timeout, connection error, unreadable reply) | Warning logged, download stops until the next poll, progress is saved, the 404 count isn't advanced, and the baseline is rebuilt from saved history |
+| Today's `/daily-count` fails | Today's figures (detections and species today, diversity, the bat counts) are `unknown` for the poll, not 0, which the recorder would take as a counter reset |
 | No saved history and the first download finds nothing | `UpdateFailed`; sensors unavailable until the next good poll. HA retries a new install's first refresh automatically. |
 | Image download returns non-200 | Card uses the S3 URL; the next poll tries to save it again |
-| Image download raises | Same, and it's logged at DEBUG |
+| Image download raises or times out | Same, and it's logged at DEBUG |
+| `/haikubox/<serial>` fails after setup (the time zone lookup) | HA's time zone is used and the next poll asks again. A reply with no usable zone is asked again the next day. |
 | `/haikubox/<serial>` returns non-200 during setup | `invalid_serial` ("No shared Haikubox found"); no entry created |
-| `/haikubox/<serial>` raises `aiohttp.ClientError` during setup | `cannot_connect` ("Could not reach the Haikubox API"); no entry created |
+| `/haikubox/<serial>` can't be reached during setup (connection error, timeout, unreadable reply) | `cannot_connect` ("Could not reach the Haikubox API"); no entry created |
 
-Failed requests aren't retried within a poll. The next poll tries again.
+Failed requests aren't retried within a poll. The next poll tries again. `HaikuboxApiClient` turns every failure into `HaikuboxApiError`, with the HTTP status and `Retry-After` when there are any, so the coordinator has one error to catch.
 
 ## Diagnostics
 

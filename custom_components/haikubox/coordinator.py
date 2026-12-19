@@ -8,7 +8,6 @@ from datetime import UTC, date, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any
 
-import aiohttp
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -18,7 +17,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .api import HaikuboxApiClient, retry_after_seconds
+from .api import HaikuboxApiClient, HaikuboxApiError
 from .audio_cache import AudioCache
 from .bats import (
     BAT,
@@ -374,11 +373,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # a throttled chunk of historical backfill), then rebuild the rarity
         # baseline by aggregating the trailing RARITY_WINDOW_DAYS. This slides
         # continuously, so it never resets on Jan 1 the way /yearly-count did.
-        daily_changed = False
-        try:
-            daily_changed = await self._ensure_daily_counts(today)
-        except aiohttp.ClientError as err:
-            _LOGGER.warning("Could not fetch daily counts: %s", err)
+        daily_changed = await self._ensure_daily_counts(today)
         self._rebuild_baseline(today)
 
         # If we still have no baseline, every rarity_score would collapse to
@@ -401,12 +396,12 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 try:
                     await self._import_history_statistics()
                     self._stats_imported_date = today
-                except (aiohttp.ClientError, HomeAssistantError) as err:
+                except HomeAssistantError as err:
                     _LOGGER.warning("Could not import history statistics: %s", err)
 
         try:
             fetched_raw = await self._fetch_detections(DAILY_WINDOW_HOURS)
-        except aiohttp.ClientError as err:
+        except HaikuboxApiError as err:
             raise _update_failed(
                 "cannot_connect", self._compute_retry_after(err), error=str(err)
             ) from err
@@ -733,7 +728,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         today_ok = True
         try:
             today_all = await self._fetch_daily_count(today.isoformat()) or {}
-        except aiohttp.ClientError as err:
+        except HaikuboxApiError as err:
             _LOGGER.warning("Could not fetch today's daily count: %s", err)
             today_all = {}
             today_ok = False
@@ -1264,14 +1259,16 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     cur -= timedelta(days=1)
                 if self._backfill_misses >= BACKFILL_STOP_AFTER_404:
                     self._backfill_complete = True
-        except aiohttp.ClientResponseError as err:
-            # Unexpected HTTP status (e.g. 429 rate limit, 5xx). Pause the
-            # backfill for this poll and keep whatever we fetched; the next
-            # poll (~10 min later) resumes — a natural backoff. The floor count
-            # is untouched, so a transient limit can't end the backfill early.
+        except HaikuboxApiError as err:
+            # An unexpected status (e.g. a 429 rate limit, a 5xx), a timeout or
+            # a connection error. Pause the backfill for this poll and keep
+            # whatever we fetched; the next poll (~10 min later) resumes — a
+            # natural backoff. The floor count is untouched, so a transient
+            # failure can't end the backfill early. The baseline is then
+            # rebuilt from the saved history.
             _LOGGER.warning(
-                "daily-count returned HTTP %s (%s) — pausing backfill until next poll",
-                err.status, err.message,
+                "Could not fetch daily counts, pausing the backfill until the next poll: %s",
+                err,
             )
         finally:
             if changed:
@@ -1669,15 +1666,13 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_box_tz(self) -> tzinfo | None:
         return await self._api.async_box_tz()
 
-    def _compute_retry_after(self, err: aiohttp.ClientError) -> float | None:
+    def _compute_retry_after(self, err: HaikuboxApiError) -> float | None:
         """The API's Retry-After for a failed request, when it's worth honoring.
 
         Only a delay longer than the poll interval counts: Home Assistant uses
         retry_after as the next interval, so a shorter one would poll sooner.
         """
-        if not isinstance(err, aiohttp.ClientResponseError):
-            return None
-        seconds = retry_after_seconds(err)
+        seconds = err.retry_after
         interval = self.update_interval
         if seconds is None or (interval and seconds <= interval.total_seconds()):
             return None

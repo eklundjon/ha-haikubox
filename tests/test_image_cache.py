@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import aiohttp
+import pytest
 from homeassistant.core import HomeAssistant
 
 from custom_components.haikubox.const import CACHE_URL_BASE, IMAGES_BASE
@@ -66,8 +67,11 @@ async def test_fetch_returns_remote_on_non_200(hass: HomeAssistant) -> None:
     assert "brdowl" not in ic._cached
 
 
-async def test_fetch_returns_remote_on_client_error(hass: HomeAssistant) -> None:
-    ic = _fresh(hass, _Session(exc=aiohttp.ClientError("boom")))
+@pytest.mark.parametrize("exc", [aiohttp.ClientError("boom"), TimeoutError()])
+async def test_fetch_returns_remote_on_request_failure(hass: HomeAssistant, exc) -> None:
+    """A failed download, including a timeout, falls back to the remote URL
+    instead of failing the poll."""
+    ic = _fresh(hass, _Session(exc=exc))
     await ic.async_init()
     assert await ic.async_fetch("norcar") == f"{IMAGES_BASE}/norcar.jpeg"
 
