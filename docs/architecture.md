@@ -124,9 +124,10 @@ flowchart TD
     NormaliseDaily --> CacheImages[ImageCache.async_fetch<br/>per recent sp_code]
     CacheImages --> Lookups[update sp_codes,<br/>sci_names, last_seen]
 
-    Lookups --> SeedSeen{_seen_species<br/>empty?}
-    SeedSeen -- fresh install --> SeedFrom24h[seed _seen_species<br/>from daily_count;<br/>warm image cache]
-    SeedSeen -- existing --> NewSpecies
+    Lookups --> Reconcile[_reconcile_first_seen<br/>log species from the stored days<br/>when they changed]
+    Reconcile --> SeedSeen{fresh install?}
+    SeedSeen -- yes --> SeedFrom24h[add today's species<br/>from daily_count;<br/>warm image cache]
+    SeedSeen -- no --> NewSpecies
     SeedFrom24h --> NewSpecies
 
     NewSpecies[track new species<br/>vs _seen_species<br/>from recent window] --> Rarest[_build_rarest<br/>last 7d of daily_counts + today<br/>scored by baseline]
@@ -142,7 +143,7 @@ flowchart TD
 Each step waits for the one before it. There's no `asyncio.gather` and no background tasks, which keeps the ordering easy to follow:
 
 - The rarity baseline has to be rebuilt before anything is scored.
-- The 24-hour list has to exist before the `_seen_species` seed. The seed runs before new-species tracking so a new install is seeded from the full 24 hours, not just the last hour (issue #14).
+- The 24-hour list has to exist before the `_seen_species` seed. The seed runs before new-species tracking so a new install is seeded from the full 24 hours, not just the last hour (issue #14). The history reconcile runs before both, so a species in the stored days keeps the first day it appears there, and the seed only adds species heard since the last completed day.
 - `rarest_species` uses the last 7 days of `daily_counts` plus today's 24-hour list, so birds heard 1–24 hours ago count toward today (issue #15).
 - `last_detection` reads a saved list of recent events. Each poll's events (`_build_recent_events`) are merged in, with duplicates removed and a cap of 50, so it survives restarts and outages (issue #62). `notable_species` isn't saved. It empties with its 24-hour window and becomes `unknown`.
 - Bats are split off right after the fetch (`bats.split_detections`), so every step in the diagram works on birds only. With bat support on, the bat items feed the mixed `last_detection` buffer, the per-class `last_by_class` records, bat `new_species`/`watched_species`, and `bat_activity`. The stored daily history keeps bat rows; the bird calculations read `_bird_days`, a view without them.
@@ -327,7 +328,7 @@ A second failure looks the same in the browser. HA's app bundle installs a scope
 
 The coordinator fires one bus event, `haikubox_event`, with a `type` field of `new_species`, `unusual_visitor` or `watched_species`. HA does the same with `deconz_event` and `bthome_ble_event`. `_fire_detection_events` runs at the end of `_async_update_data`, after the lookup tables are updated:
 
-- **`new_species`** fires for species in `newly_seen`, the ones added to the first-seen log this poll. A new install doesn't fire, because the seed fills `_seen_species` first.
+- **`new_species`** fires for species in `newly_seen`, the ones added to the first-seen log this poll. A new install doesn't fire, because the seed fills `_seen_species` first. The history reconcile logs species quietly, with one exception: a species whose first day in the history is yesterday, and that's in this poll's recent window, is left to the live check and fires. It was first heard after the last poll before midnight, and yesterday's counts arrived in the same poll that hears it again.
 - **`unusual_visitor`** fires for species that are in the recent window now but weren't last poll (`current_recent − _prev_recent_species`), and that had been gone at least `absence_days`. `_prev_recent_species` starts as `None`, so the first poll after a restart only records a starting point. Because it only fires when a species first appears, a bird that stays for several polls fires once.
 - **`watched_species`** fires when a species on the watch list enters the recent window. The watch list is the options flow's pick list plus any typed-in names. It uses the same first-appearance check as `unusual_visitor`. A brand-new watched bird fires both `new_species` and `watched_species`.
 
@@ -340,7 +341,7 @@ The four blueprints are in `blueprints/automation/haikubox/` at the repo root. T
 - **One coordinator for everything.** All sensors share one `DataUpdateCoordinator`. Updating any entity refreshes them all, which is what makes the custom polling automation in [advanced.md](advanced.md) work.
 - **`_unrecorded_attributes = {"detections"}`** on every sensor. The lists can have 50 or more records. Recording them on every state change would bloat the database and trigger HA's attribute size warnings. The cards still read them from the live state.
 - **Migration runs every setup.** There's no "already migrated" flag to maintain. The shim just checks the registry.
-- **Seeding `_seen_species` from 24 hours.** A new install seeds the first-seen log from the 24 hours of data it already has. Otherwise every bird would show up as new on the first day. See [sensors.md](sensors.md). `last_detection` doesn't need a seed, because its list fills from the first poll.
+- **Seeding `_seen_species`.** A new install logs every species in the downloaded history with the first day it appears, then adds the species from the last 24 hours that no completed day holds yet. Otherwise every bird would show up as new on the first day. See [sensors.md](sensors.md). `last_detection` doesn't need a seed, because its list fills from the first poll.
 - **The box's time zone decides what "today" is.** The coordinator's today is `dt_util.now(await self._async_box_tz()).date()`, using the time zone from `/haikubox/<serial>` (HA's time zone until that's known). It sets the rarity window, the 7-day rarest window, the daily sensors, and which `/daily-count` dates to ask for. `/daily-count` is keyed by the box's local date, and using UTC ran ahead of the box every evening and caused 400 errors (issue #16). Recent-window checks compare instants, so they stay in UTC.
 - **Lists that should survive are saved.** `last_detection.detections` (the last 50 detections) and `new_species.detections` (the last 50 first-time species) are saved and survive restarts and outages, so the bird card always has something to show once the box has any history. `notable_species` is a 24-hour window on purpose: going `unknown` after a day of silence is how you notice the box is down (issue #62).
 - **Notability is adjustable.** `notable_species` ranks by `notability_score = w · rarity_score + (1 − w) · recency_score`, and `w` is a 0–100% slider in the options flow. Changing it reloads the entry, so the ranking updates right away.

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from custom_components.haikubox.normalize import (
+    _build_recent_events,
     _first_seen_per_species,
     _latest_wav_by_species,
+    _normalise_detections,
     _sanitize_daily_counts,
     clip_ref,
 )
@@ -76,3 +78,14 @@ def test_latest_wav_by_species_carries_the_offset() -> None:
         "daejun": f"{_CLIP}#t=26.5",  # the newer of the two
         "haiwoo": _CLIP,
     }
+
+
+def test_null_names_read_as_unknown() -> None:
+    """A present-but-null common or scientific name reads as missing instead of
+    raising on .lower()."""
+    raw = {"detections": [{"cn": None, "sn": None, "spCode": "xxxxxx", "dt": "2026-06-01T08:00:00Z"}]}
+    assert _first_seen_per_species(raw) == {"Unknown": "2026-06-01T08:00:00Z"}
+    [rec] = _normalise_detections(raw)
+    assert (rec["species"], rec["scientific_name"]) == ("Unknown", "")
+    [ev] = _build_recent_events(raw, {}, 0, lambda code: None, 5)
+    assert (ev["species"], ev["scientific_name"]) == ("Unknown", "")

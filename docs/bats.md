@@ -9,7 +9,7 @@ Bat support is a checkbox when you add the Haikubox. To change it later, open th
 If you set the Haikubox up before bat support existed, the integration checks once, on the first start after upgrading: if your box's history includes bats, bat support is turned on for you. Either way you can change it with **Reconfigure**, and it won't be changed for you again.
 
 - **On:** bats get their own sensors and events (below).
-- **Off:** bats are ignored completely. They don't appear in any sensor or event. Turning it off removes the bat sensors.
+- **Off:** bats are ignored completely. They don't appear in any sensor or event, including bats heard while it was on. Turning it off removes the bat sensors.
 
 Either way, **bird figures never include bats**. That covers today's detections and top species, recent and notable species, rarity, the rarest and top species lists, lifetime and new species, activity, and the long-term statistics. If your box has been hearing bats, bird counts drop when you upgrade, and the long-term statistics show a one-time step.
 

@@ -437,6 +437,10 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         detections = _normalise_detections(recent_raw)
         _apply_rarity_scores(detections, self._baseline_ranks, self._baseline_species_count)
+        # The same for bats (empty when bat support is off).
+        bat_recent = _normalise_detections(
+            {"detections": _filter_by_dt(bat_raw, recent_threshold)}
+        )
 
         # "Daily" sensors use a true trailing 24-hour window derived from
         # /detections (not the server-side calendar-day /daily-count),
@@ -488,7 +492,8 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # days), or once per session as a safety net. Walking all of
         # _daily_counts every poll is wasted work once the store is stable.
         if daily_changed or not self._reconciled_once:
-            if self._reconcile_first_seen():
+            live = {d["species"] for d in detections + bat_recent}
+            if self._reconcile_first_seen(today, live):
                 seen_dirty = True
             self._reconciled_once = True
 
@@ -496,15 +501,17 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # recent-window loop below; otherwise that loop would seed
         # _seen_species from the 1h subset only and species detected 2-24h
         # ago would silently miss their "new" flagging until they next
-        # appear in a recent window (issue #14).
+        # appear in a recent window (issue #14). The reconciliation above
+        # has already logged every species in the stored history, so this
+        # adds only the ones heard today (not yet a completed day) and keeps
+        # the history's dates.
         #
-        # Also fills _sp_codes / _sci_names / _last_seen for those same
-        # 24h-tail species so their records in new_species.detections
-        # have full metadata (image_url, scientific_name, last_seen) on
-        # poll 1 — without this, the detections loop above would only
-        # have populated the lookups for the 1h subset and tail species
-        # would render with the placeholder until they next hit the
-        # recent window (issue #27).
+        # Also fills _sp_codes / _sci_names / _last_seen for all the 24h
+        # species so their records in new_species.detections have full
+        # metadata (image_url, scientific_name, last_seen) on poll 1 —
+        # without this, the detections loop above would only have populated
+        # the lookups for the 1h subset and tail species would render with
+        # the placeholder until they next hit the recent window (issue #27).
         #
         # We use each species' *earliest* dt in the 24h window as
         # first_seen — accurate for our observation window (the box's
@@ -514,7 +521,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # payload (issue #19 item F).
         # Image fetches populate the cache so _build_new_species_history
         # (which reads via url_for) returns cached URLs for seeded species.
-        if not self._seen_species and daily_count:
+        if fresh_install and daily_count:
             first_seen_by_species = _first_seen_per_species(daily_raw)
             for d in daily_count:
                 sp = d["species"]
@@ -534,12 +541,13 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     last_seen_dirty = True
                 # Prefer the actual earliest dt; fall back to last_seen
                 # then to today if neither parses (the original behaviour).
-                self._seen_species[sp] = (
-                    first_seen_by_species.get(sp)
-                    or d.get("last_seen")
-                    or today.isoformat()
-                )
-                seen_dirty = True
+                if sp not in self._seen_species:
+                    self._seen_species[sp] = (
+                        first_seen_by_species.get(sp)
+                        or d.get("last_seen")
+                        or today.isoformat()
+                    )
+                    seen_dirty = True
 
         # Bats get the same lookups (their codes are what lets bats.is_bat_name
         # recognise them in /daily-count) and, on a fresh install, the same
@@ -587,9 +595,6 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 newly_seen.add(sp)
                 seen_dirty = True
         # The same for bats in the recent window (empty when bat support is off).
-        bat_recent = _normalise_detections(
-            {"detections": _filter_by_dt(bat_raw, recent_threshold)}
-        )
         for d in bat_recent:
             d["image_url"] = self._images.url_for(d.get("sp_code"))
         newly_seen_bats: set[str] = set()
@@ -750,6 +755,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # to [] / None with the 24h window.
         recent_events_out = _ranked(self._with_links(self._buffer_view()))
         notable_out = _ranked(self._with_links(notable))
+        new_species_out = _ranked(self._with_links(self._build_new_species_history()))
 
         return {
             # key == sensor id; the public list attribute is always
@@ -778,8 +784,8 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # the current poll's new arrivals — populated on a fresh box
             # as soon as the bootstrap fills _seen_species, and stays
             # populated forever after.
-            "new_detections": _ranked(self._with_links(self._build_new_species_history())),
-            "new_detection": self._build_last_new_species(), # sticky
+            "new_detections": new_species_out,
+            "new_detection": new_species_out[0] if new_species_out else None,  # sticky
             "lifetime_species_count": self.lifetime_species_count,
             "yearly_top_species": self._with_links(self._build_baseline_top()),  # by trailing-window count (own rank)
             "rarest_species": _ranked(self._with_links(seven_day_rare)),       # by rarity
@@ -1282,7 +1288,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
         return changed
 
-    def _reconcile_first_seen(self) -> bool:
+    def _reconcile_first_seen(self, today: date, live: set[str]) -> bool:
         """Reconcile the lifetime first-seen log against the TRUE per-day history.
 
         On its own `_seen_species` only records when the *integration* first
@@ -1293,12 +1299,21 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         species' first_seen accordingly. Also stops the live new_species event
         from firing for species already present in that history. Returns whether
         anything changed (so the caller can persist `_seen_species`).
+
+        One exception: a species whose first day in the history is yesterday
+        and that is in this poll's recent window (`live`) is left to the live
+        check. It was first heard after the last poll before midnight (or
+        while polls were failing), and yesterday's counts arrived in this same
+        poll; logging it here would mean new_species never fires for it.
         """
         days = self._daily_counts if self._bat_support else self._bird_days
+        yesterday = (today - timedelta(days=1)).isoformat()
         changed = False
         for day in sorted(days):
             for sp in days[day]:
                 prev = self._seen_species.get(sp)
+                if prev is None and day == yesterday and sp in live:
+                    continue
                 if prev is None or day < prev[:10]:
                     self._seen_species[sp] = day
                     changed = True
@@ -1386,11 +1401,18 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         image_url (a species' photo may have been cached after the event was
         buffered) and current rarity scores, without mutating the stored buffer.
         _with_links (applied by the caller) then stamps reference links + a live
-        audio_url (None for aged events whose clip is gone)."""
-        view = [dict(e) for e in self._event_buffer]
-        for e in view:
+        audio_url (None for aged events whose clip is gone). With bat support
+        off, bats buffered while it was on are left out (the stored buffer
+        keeps them, for turning it back on)."""
+        view = []
+        for stored in self._event_buffer:
+            e = dict(stored)
             # Events buffered before bat support existed carry no classification.
             e.setdefault("classification", classification(e.get("sp_code")))
+            if e["classification"] == BAT and not self._bat_support:
+                continue
+            view.append(e)
+        for e in view:
             img = self._images.url_for(e.get("sp_code"))
             if img:
                 e["image_url"] = img
@@ -1577,17 +1599,12 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             })
         return result
 
-    def _build_last_new_species(self) -> dict[str, Any] | None:
-        """The species with the most recent first-detection — head of the
-        new-species history list."""
-        history = self._build_new_species_history()
-        return history[0] if history else None
-
     def _build_watched(self) -> list[dict[str, Any]]:
         """Watch-list species this box has detected, most-recently-heard first —
         powers the "Birds of interest" list card. Watched species the box has
         never recorded aren't listed (nothing to render); they're still covered
-        by the watched_species device trigger when they arrive."""
+        by the watched_species device trigger when they arrive. Bats only with
+        bat support on."""
         watched = self._watched_species()
         if not watched:
             return []
@@ -1595,6 +1612,8 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         result: list[dict[str, Any]] = []
         for species in self._seen_species:
             if species.casefold() not in watched:
+                continue
+            if not self._bat_support and self._is_bat(species):
                 continue
             sp_code = self._sp_code_for(species)
             rank = self._baseline_ranks.get(species, self._baseline_species_count)
