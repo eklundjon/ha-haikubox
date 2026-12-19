@@ -124,3 +124,4 @@ The integration keeps these files in Home Assistant's `.storage` folder:
 | `haikubox.<serial>.daily_counts` | Daily species counts for the life of the box, bats included. Rarity and the 7-day rarest list come from this, leaving the bats out. |
 | `haikubox.<serial>.recent_events` | The last 50 detections, for `last_detection` |
 | `haikubox.<serial>.last_by_class` | The newest bird and the newest bat, for `last_bird_detection` and `last_bat_detection` |
+| `haikubox.<serial>.seen_today` | The species already announced today by the `first_of_day` trigger, and the date they belong to |

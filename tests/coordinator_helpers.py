@@ -24,6 +24,7 @@ _STORE_ATTRS = (
     "_daily_store",
     "_events_store",
     "_by_class_store",
+    "_seen_today_store",
 )
 
 
@@ -83,6 +84,10 @@ def make_coordinator(hass, *, config_entry=None, options=None, **attrs):
     c._last_by_class = {"bird": None, "bat": None}
     c._prev_recent_bats = None
     c._prev_recent_species = None
+    c._seen_today = set()
+    c._seen_today_date = None
+    c._first_of_day_primed = False
+    c._first_of_day_tz = None
     c._reconciled_once = False
     c._seen_species = {}
     c._sp_codes = {}

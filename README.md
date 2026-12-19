@@ -25,7 +25,7 @@ This is a Home Assistant integration for the [Haikubox](https://www.haikubox.com
 - **Long-term history.** The integration loads your box's full daily history into Home Assistant's Statistics, so the built-in Statistics graph card can chart years of detections. No Grafana required.
 - **Dashboard cards.** A single-bird photo card and a ranked list card. Tap a list row to see a bigger photo, a Wikipedia description, and links to eBird, All About Birds and the Macaulay Library.
 - **Play the call.** A play button on the cards plays the detection's recording in your browser. This is off by default. Turn it on in the integration's options.
-- **Automations.** Device triggers for new species, unusual visitors and species you're watching for, plus four blueprints for photo notifications and playing a call on a speaker ([one-click import](https://github.com/eklundjon/ha-haikubox/blob/main/docs/automations.md#importing-a-blueprint)).
+- **Automations.** Device triggers for new species, unusual visitors, species you're watching for and the first detection of each species each day, plus five blueprints for photo notifications and playing a call on a speaker ([one-click import](https://github.com/eklundjon/ha-haikubox/blob/main/docs/automations.md#importing-a-blueprint)).
 - **Watched species.** Pick birds you want to hear about and get a trigger when one shows up.
 - **Bats.** On a bird-and-bat Haikubox, turn on bat support for bat sensors, a bat list card and a "bat activity" trigger. Bird counts never include bats ([details](https://github.com/eklundjon/ha-haikubox/blob/main/docs/bats.md)).
 - Bird photos are cached locally, so cards keep working if the Haikubox servers are down.

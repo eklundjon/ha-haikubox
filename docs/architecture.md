@@ -35,7 +35,7 @@ graph TB
     subgraph External
         API["api.haikubox.com"]
         S3["haikubox-images S3"]
-        HAStore["HA .storage/<br/>7 JSON files"]
+        HAStore["HA .storage/<br/>8 JSON files"]
         WWW["config/.haikubox_cache/<br/>cached photos + audio"]
     end
 
@@ -71,7 +71,7 @@ custom_components/haikubox/
 ├── config_flow.py        # config flow (setup and reconfigure) and options flow
 ├── const.py              # domain, config keys, tuning constants, event and trigger names
 ├── coordinator.py        # HaikuboxCoordinator: runs each poll
-├── device_trigger.py     # new_species / unusual_visitor / watched_species / bat_activity triggers
+├── device_trigger.py     # new_species / unusual_visitor / watched_species / first_of_day / bat_activity triggers
 ├── diagnostics.py        # redacted state dump
 ├── entity.py             # HaikuboxEntity: shared device info for the platforms
 ├── image_cache.py        # ImageCache: download each species photo once, serve it locally
@@ -185,6 +185,7 @@ Local variables in `_async_update_data`: `detections` (last hour, newest first),
 | `_daily_counts: dict[str, dict[str, int]]` for the life of the box. `_baseline_ranks`, `_baseline_species_count` and `_baseline_items` are rebuilt from it. | `haikubox.<serial>.daily_counts` | `_async_setup`, which also rebuilds the baseline |
 | `_event_buffer: list[dict]`, the last 50 detections behind `last_detection` | `haikubox.<serial>.recent_events` | `_async_setup` |
 | `_last_by_class: dict`, the newest bird and newest bat detection, kept apart from the event list so a night of bats can't push out the last bird | `haikubox.<serial>.last_by_class` | `_async_setup` |
+| `_seen_today: set[str]` and `_seen_today_date`, the species `first_of_day` has already announced on the box's current day | `haikubox.<serial>.seen_today` | `_async_setup` |
 
 Each file is only written when its data changes, tracked with a dirty flag. The event list, for example, is only written when a poll adds a new detection.
 
@@ -326,15 +327,16 @@ A second failure looks the same in the browser. HA's app bundle installs a scope
 
 ## Automation events
 
-The coordinator fires one bus event, `haikubox_event`, with a `type` field of `new_species`, `unusual_visitor` or `watched_species`. HA does the same with `deconz_event` and `bthome_ble_event`. `_fire_detection_events` runs at the end of `_async_update_data`, after the lookup tables are updated:
+The coordinator fires one bus event, `haikubox_event`, with a `type` field of `new_species`, `unusual_visitor`, `watched_species`, `first_of_day` or `bat_activity`. HA does the same with `deconz_event` and `bthome_ble_event`. `_fire_detection_events` runs at the end of `_async_update_data`, after the lookup tables are updated:
 
 - **`new_species`** fires for species in `newly_seen`, the ones added to the first-seen log this poll. A new install doesn't fire, because the seed fills `_seen_species` first. The history reconcile logs species quietly, with one exception: a species whose first day in the history is yesterday, and that's in this poll's recent window, is left to the live check and fires. It was first heard after the last poll before midnight, and yesterday's counts arrived in the same poll that hears it again.
 - **`unusual_visitor`** fires for species that are in the recent window now but weren't last poll (`current_recent − _prev_recent_species`), and that had been gone at least `absence_days`. `_prev_recent_species` starts as `None`, so the first poll after a restart only records a starting point. Because it only fires when a species first appears, a bird that stays for several polls fires once.
 - **`watched_species`** fires when a species on the watch list enters the recent window. The watch list is the options flow's pick list plus any typed-in names. It uses the same first-appearance check as `unusual_visitor`. A brand-new watched bird fires both `new_species` and `watched_species`.
+- **`first_of_day`** fires from `_async_fire_first_of_day`, after today's `/daily-count` is fetched, for each species in it that isn't in `_seen_today` yet. That count is complete and keyed to the box's local day, so unlike the other events it doesn't depend on the ≤5-per-species `/detections` sample, which only supplies the payload when it has the species. `_seen_today` resets when the date changes. The first evaluation of a session is quiet if it has to start a new set (a new install, or a restart onto a new day), and so is a date change caused by the box zone resolving late. A poll whose today fetch fails skips it.
 
-[`device_trigger.py`](../custom_components/haikubox/device_trigger.py) offers all three as device triggers (`TRIGGER_TYPES`). `async_attach_trigger` hands off to HA's own event trigger (`homeassistant.components.homeassistant.triggers.event`), filtered on `haikubox_event`, `device_id` and `type`. The device trigger is just a filter on the event, not a separate listener.
+[`device_trigger.py`](../custom_components/haikubox/device_trigger.py) offers them as device triggers (`TRIGGER_TYPES`, plus `BAT_TRIGGER_TYPES` with bat support on). `async_attach_trigger` hands off to HA's own event trigger (`homeassistant.components.homeassistant.triggers.event`), filtered on `haikubox_event`, `device_id` and `type`. The device trigger is just a filter on the event, not a separate listener.
 
-The four blueprints are in `blueprints/automation/haikubox/` at the repo root. They also serve as examples of the event fields: photo, reference-link buttons, `lifetime_species_count` and `audio_url`. Every event carries all of those fields. An integration can't install blueprints for the user, so they're imported by URL (see [automations.md](automations.md)).
+The five blueprints are in `blueprints/automation/haikubox/` at the repo root. They also serve as examples of the event fields: photo, reference-link buttons, `lifetime_species_count` and `audio_url`. Every event carries all of those fields. An integration can't install blueprints for the user, so they're imported by URL (see [automations.md](automations.md)).
 
 ## Design decisions
 

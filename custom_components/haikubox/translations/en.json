@@ -100,6 +100,7 @@
       "new_species": "New species detected",
       "unusual_visitor": "Unusual visitor detected",
       "watched_species": "Watched species detected",
+      "first_of_day": "First detection of the day",
       "bat_activity": "Bat activity started"
     }
   },
