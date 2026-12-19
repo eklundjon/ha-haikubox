@@ -130,16 +130,16 @@ def _normalise_detections(raw: Any) -> list[dict[str, Any]]:
         if not isinstance(item, dict):
             continue
         sp_code = item.get("spCode", "")
-        if sp_code == "soundscape" or item.get("cn", "").lower() == "soundscape":
+        if sp_code == "soundscape" or (item.get("cn") or "").lower() == "soundscape":
             continue
-        key = sp_code or item.get("cn", "Unknown")
+        key = sp_code or item.get("cn") or "Unknown"
         dt_str = item.get("dt")
         parsed = _parse_dt(dt_str)
 
         if key not in by_species:
             by_species[key] = {
-                "species": item.get("cn", "Unknown"),
-                "scientific_name": item.get("sn", ""),
+                "species": item.get("cn") or "Unknown",
+                "scientific_name": item.get("sn") or "",
                 "sp_code": sp_code,
                 "image_url": f"{IMAGES_BASE}/{sp_code}.jpeg" if sp_code else None,
                 "last_seen": dt_str,
@@ -184,9 +184,9 @@ def _first_seen_per_species(raw: Any) -> dict[str, str]:
         if not isinstance(item, dict):
             continue
         sp_code = item.get("spCode", "")
-        if sp_code == "soundscape" or item.get("cn", "").lower() == "soundscape":
+        if sp_code == "soundscape" or (item.get("cn") or "").lower() == "soundscape":
             continue
-        sp = item.get("cn", "Unknown")
+        sp = item.get("cn") or "Unknown"
         dt_str = item.get("dt")
         parsed = _parse_dt(dt_str)
         if parsed is None:
@@ -381,12 +381,12 @@ def _build_recent_events(
         if not isinstance(item, dict):
             continue
         sp_code = item.get("spCode", "")
-        if sp_code == "soundscape" or item.get("cn", "").lower() == "soundscape":
+        if sp_code == "soundscape" or (item.get("cn") or "").lower() == "soundscape":
             continue
         dt_str = item.get("dt")
         if not isinstance(dt_str, str) or not dt_str:
             continue
-        species = item.get("cn", "Unknown")
+        species = item.get("cn") or "Unknown"
         rank = baseline_ranks.get(species, baseline_species_count)  # cap at 1.0; see _apply_rarity_scores
         # Use `last_seen` for the timestamp field (rather than `dt`) so this
         # list honours the cross-sensor record-shape contract — every other
@@ -395,7 +395,7 @@ def _build_recent_events(
         # own timestamp (there's no "last of N" — there's only this one).
         events.append({
             "species": species,
-            "scientific_name": item.get("sn", ""),
+            "scientific_name": item.get("sn") or "",
             "sp_code": sp_code,
             "image_url": image_url_for(sp_code),
             "last_seen": dt_str,

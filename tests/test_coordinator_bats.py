@@ -336,3 +336,26 @@ async def test_headline_audio_caches_last_bird_when_bat_is_newest(
     assert data["notable_detection"]["species"] == "Northern Cardinal"
     assert sorted(audio.fetched) == [cardinal_wav, robin_wav]
     assert data["last_bird_detection"]["audio_url"] == f"/haikubox/cache/audio/{SERIAL}/clip.flac"
+
+
+async def test_bats_hidden_after_bat_support_turned_off(hass: HomeAssistant, events) -> None:
+    """With bat support turned off, bats buffered or logged while it was on
+    stay out of last_detection, recent_events and the watched list."""
+    c = _coordinator(
+        hass,
+        bat_support=False,
+        options={CONF_WATCHED_SPECIES: ["Fringed Myotis", "American Robin"]},
+    )
+    c._seen_species = {"Fringed Myotis": "2026-01-01", "American Robin": "2026-01-01"}
+    c._sp_codes = {"Fringed Myotis": "MYOTHY", "American Robin": "amerob"}
+    c._event_buffer = [{
+        "species": "Fringed Myotis", "scientific_name": "Myotis thysanodes",
+        "sp_code": "MYOTHY", "last_seen": _iso(1), "classification": "bat",
+    }]
+    data = await c._async_update_data()
+
+    assert data["last_detection"]["species"] == "American Robin"
+    assert not _species(data["recent_events"]) & _BAT_NAMES
+    assert _species(data["watched_species"]) == {"American Robin"}
+    # The stored buffer keeps the bat, for turning bat support back on.
+    assert any(e["species"] == "Fringed Myotis" for e in c._event_buffer)

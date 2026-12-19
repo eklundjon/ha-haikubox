@@ -388,3 +388,11 @@ async def test_audio_conversion_refreshes_when_clips_changed(
     await c._async_convert_audio()
 
     assert c.async_request_refresh.await_count == refreshes
+
+
+async def test_new_detection_is_head_of_new_detections(hass: HomeAssistant) -> None:
+    """new_detection is the first record of new_detections, links included."""
+    data, _ = await _run_poll(hass)
+    assert data["new_detections"]
+    assert data["new_detection"] == data["new_detections"][0]
+    assert data["new_detection"]["ebird_url"]
