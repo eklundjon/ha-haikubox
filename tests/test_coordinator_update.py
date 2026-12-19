@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock
 
 import aiohttp
 import pytest
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from multidict import CIMultiDict, CIMultiDictProxy
@@ -302,7 +302,7 @@ async def test_audio_downloaded_before_events_fire(hass: HomeAssistant) -> None:
         config_entry_id=entry.entry_id, identifiers={(DOMAIN, serial)}
     )
     captured: list[dict] = []
-    hass.bus.async_listen(EVENT_HAIKUBOX, lambda e: captured.append(e.data))
+    hass.bus.async_listen(EVENT_HAIKUBOX, callback(lambda e: captured.append(e.data)))
 
     class _FakeAudio:
         def __init__(self) -> None:

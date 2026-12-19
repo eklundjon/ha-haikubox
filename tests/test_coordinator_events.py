@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 
 from custom_components.haikubox.const import (
@@ -57,7 +57,7 @@ def fire_ctx(hass: HomeAssistant):
         config_entry_id=entry.entry_id, identifiers={(DOMAIN, SERIAL)}
     )
     events: list = []
-    hass.bus.async_listen(EVENT_HAIKUBOX, lambda e: events.append(e))
+    hass.bus.async_listen(EVENT_HAIKUBOX, callback(lambda e: events.append(e)))
 
     def _make(options: dict | None = None):
         return make_coordinator(
