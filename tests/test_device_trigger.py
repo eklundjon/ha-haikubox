@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from homeassistant.components import automation
 from homeassistant.const import CONF_DEVICE_ID, CONF_DOMAIN, CONF_PLATFORM, CONF_TYPE
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.setup import async_setup_component
 
@@ -40,7 +40,7 @@ def device_id(hass: HomeAssistant) -> str:
 @pytest.fixture
 def action_events(hass: HomeAssistant) -> list:
     events: list = []
-    hass.bus.async_listen(_ACTION_EVENT, lambda e: events.append(e))
+    hass.bus.async_listen(_ACTION_EVENT, callback(lambda e: events.append(e)))
     return events
 
 

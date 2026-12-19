@@ -6,7 +6,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 
 from custom_components.haikubox import bats
@@ -63,7 +63,7 @@ def events(hass: HomeAssistant) -> list:
         config_entry_id=entry.entry_id, identifiers={(DOMAIN, SERIAL)}
     )
     captured: list = []
-    hass.bus.async_listen(EVENT_HAIKUBOX, lambda e: captured.append(e.data))
+    hass.bus.async_listen(EVENT_HAIKUBOX, callback(lambda e: captured.append(e.data)))
     return captured
 
 
