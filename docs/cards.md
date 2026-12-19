@@ -33,7 +33,7 @@ The card adjusts to whatever size you give it:
 
 You can resize the card from the **Layout** tab in the card editor, or with `grid_options` in YAML.
 
-The card works with any Haikubox sensor that has a `detections` list: `recent_detections`, `last_detection`, `daily_top_species`, `notable_species`, `new_species`, `yearly_top_species`, `rarest_species` and `watched_species`, plus the [bat sensors](bats.md) `last_bird_detection`, `last_bat_detection` and `bats_today`. It shows the top-ranked bird from that list. If the list is empty, the card says "No recent detections."
+The card works with any Haikubox sensor that has a `detections` list: `recent_detections_1_h`, `last_detection`, `top_species_today`, `notable_species`, `new_species`, `top_species_last_12_months`, `rarest_species_7_d` and `watched_species`, plus the [bat sensors](bats.md) `last_bird_detection`, `last_bat_detection` and `bats_today`. It shows the top-ranked bird from that list. If the list is empty, the card says "No recent detections."
 
 The "5m ago" label updates every minute, so it stays accurate between polls.
 
@@ -51,13 +51,13 @@ The card normally shows the #1 bird. Set `position` to show a different one: `1`
 ```yaml
 # The top three birds of the last 24 hours
 - type: custom:haikubox-bird-card
-  entity: sensor.bird_shazam_daily_top_species
+  entity: sensor.bird_shazam_top_species_today
   position: 1
 - type: custom:haikubox-bird-card
-  entity: sensor.bird_shazam_daily_top_species
+  entity: sensor.bird_shazam_top_species_today
   position: 2
 - type: custom:haikubox-bird-card
-  entity: sensor.bird_shazam_daily_top_species
+  entity: sensor.bird_shazam_top_species_today
   position: 3
 ```
 
@@ -67,7 +67,7 @@ If there aren't that many birds in the list, the card shows its empty message. `
 
 Most sensors list one record per species. `last_detection` lists individual detections, so a card pointed at it shows the single most recent detection. It keeps showing it through restarts and outages. See [sensors.md](sensors.md#one-record-per-species-or-per-detection) for details.
 
-Since `last_detection` never goes blank, it can't tell you the box has stopped working. For that, watch for `notable_species` going `unknown`, `recent_detections` staying at 0, or the [`extended_silence`](sensors.md#binary_sensorextended_silence) binary sensor.
+Since `last_detection` never goes blank, it can't tell you the box has stopped working. For that, watch for `notable_species` going `unknown`, `recent_detections_1_h` staying at 0, or the [`extended_silence_24_h`](sensors.md#binary_sensorextended_silence_24_h) binary sensor.
 
 ### Tap action
 
@@ -139,7 +139,7 @@ A ranked list of birds. Tap a row to expand it. Works with any sensor that has a
 
 ```yaml
 type: custom:haikubox-bird-list-card
-entity: sensor.bird_shazam_yearly_top_species
+entity: sensor.bird_shazam_top_species_last_12_months
 title: Top Species (Last 12 Months)   # optional; defaults to the sensor's name
 top: 10                        # how many birds to show (default 10)
 row_size: small                # small, medium or large (default small)
@@ -161,7 +161,7 @@ Each row shows the bird's rank, photo, and common and scientific names. Tap a ro
 
 ```yaml
 type: custom:haikubox-bird-list-card
-entity: sensor.bird_shazam_daily_top_species
+entity: sensor.bird_shazam_top_species_today
 title: Top species (today)
 row_size: large
 ```
@@ -174,7 +174,7 @@ If you'd like the buttons on every row without expanding it, turn on `show_ebird
 
 ```yaml
 type: custom:haikubox-bird-list-card
-entity: sensor.bird_shazam_rarest_species
+entity: sensor.bird_shazam_rarest_species_7_d
 title: Rarest species (7 d)
 show_ebird: true
 show_allaboutbirds: true
@@ -208,7 +208,7 @@ More examples:
 ```yaml
 # Top species (last 12 months)
 type: custom:haikubox-bird-list-card
-entity: sensor.bird_shazam_yearly_top_species
+entity: sensor.bird_shazam_top_species_last_12_months
 title: Top Species (Last 12 Months)
 top: 20
 grid_options:
@@ -217,7 +217,7 @@ grid_options:
 
 # Top species (today)
 type: custom:haikubox-bird-list-card
-entity: sensor.bird_shazam_daily_top_species
+entity: sensor.bird_shazam_top_species_today
 title: Top species (today)
 grid_options:
   columns: 12
@@ -225,13 +225,13 @@ grid_options:
 
 # Rarest species (7 d)
 type: custom:haikubox-bird-list-card
-entity: sensor.bird_shazam_rarest_species
+entity: sensor.bird_shazam_rarest_species_7_d
 title: Rarest Species (7 d)
 grid_options:
   columns: 12
   rows: 4
 
-# recent_detections, notable_species and new_species work too
+# recent_detections_1_h, notable_species and new_species work too
 ```
 
 ---
@@ -247,19 +247,19 @@ sections:
   - type: grid
     cards:
       - type: custom:haikubox-bird-list-card
-        entity: sensor.bird_shazam_yearly_top_species
+        entity: sensor.bird_shazam_top_species_last_12_months
         title: Top Species (Last 12 Months)
         top: 20
   - type: grid
     cards:
       - type: custom:haikubox-bird-list-card
-        entity: sensor.bird_shazam_daily_top_species
+        entity: sensor.bird_shazam_top_species_today
         title: Top species (today)
         top: 10
   - type: grid
     cards:
       - type: custom:haikubox-bird-list-card
-        entity: sensor.bird_shazam_rarest_species
+        entity: sensor.bird_shazam_rarest_species_7_d
         title: Rarest species (7 d)
         top: 10
 ```
@@ -272,7 +272,7 @@ You don't have to write YAML. Click **Add card**, pick a Haikubox card, and set 
 
 On Home Assistant 2026.6 and later you can also start from a sensor: in **Add to dashboard → By entity**, pick a Haikubox sensor and the Haikubox cards that fit it are offered under **Community**. The bird card is offered for every sensor with a `detections` list, and the list card for all of those except `last_bird_detection` and `last_bat_detection`, which hold a single detection.
 
-The entity picker only lists Haikubox sensors that have a `detections` list. Sensors that are just a number, like `daily_count` or `activity_level`, aren't offered.
+The entity picker only lists Haikubox sensors that have a `detections` list. Sensors that are just a number, like `detections_today` or `activity_vs_typical`, aren't offered.
 
 The bird card's editor includes a tap action dropdown (More info, Show species list, Navigate, Open URL, None) with a path field for Navigate and Open URL. The tokens from [Tap action](#tap-action) work there too.
 
@@ -305,8 +305,8 @@ Why a list might be empty:
 
 - **`last_detection`**: only before the box's first ever detection. If it's empty on a box that's been running a while, check the Home Assistant logs.
 - **`notable_species`**: nothing heard in 24 hours. Your box may be offline.
-- **`daily_top_species`**: nothing heard yet today.
-- **`recent_detections`**: nothing heard in the last hour. Normal at night.
+- **`top_species_today`**: nothing heard yet today.
+- **`recent_detections_1_h`**: nothing heard in the last hour. Normal at night.
 - **`new_species`**: only on a brand-new install if Haikubox couldn't be reached on the first poll. Check the logs.
 
 To see exactly what the card sees, go to **Developer Tools → States**, find the sensor, and look at its `detections` attribute.

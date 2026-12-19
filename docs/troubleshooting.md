@@ -23,11 +23,11 @@ The same page has a **Make Private: Hide this Haikubox on the map** setting. Tha
 
 Most sensors fill in on the first poll, within about 10 minutes, as long as your box has heard something in the last 24 hours. Some take longer:
 
-- `recent_detections` is empty during any hour the box doesn't hear anything.
+- `recent_detections_1_h` is empty during any hour the box doesn't hear anything.
 - `last_detection`, `notable_species` and `new_species` fill in on the first poll if the box has heard anything in the last 24 hours.
-- `daily_top_species` and `daily_count` fill in on the first poll.
-- `yearly_top_species` needs your box's history. On a new install the integration downloads it a month at a time, gently enough not to hammer Haikubox's servers. The last 12 months take an hour or two. `notable_species` and `rarest_species` get more accurate as it fills in.
-- `rarest_species` only needs the last week of history, which comes with the first poll.
+- `top_species_today` and `detections_today` fill in on the first poll.
+- `top_species_last_12_months` needs your box's history. On a new install the integration downloads it a month at a time, gently enough not to hammer Haikubox's servers. The last 12 months take an hour or two. `notable_species` and `rarest_species_7_d` get more accurate as it fills in.
+- `rarest_species_7_d` only needs the last week of history, which comes with the first poll.
 - `lifetime_species_count` starts with the species heard in the last 24 hours and grows from there. The integration can only see back 24 hours on the first day, so a species first heard in that window gets its earliest time in that window as its "first heard" date.
 
 ## `last_detection` or `notable_species` shows `unknown`
@@ -75,11 +75,13 @@ Versions up to 1.0.0 saved call recordings as normalized FLAC. Turning up a quie
 
 ## Entity IDs don't match the docs
 
-The examples use my box's name, "Bird Shazam". Your sensors will be named after your box instead, for example `sensor.backyard_box_last_detection`. The end of the name (`last_detection`, `notable_species` and so on) is always the same.
+The examples use my box's name, "Bird Shazam". Your sensors will be named after your box instead, for example `sensor.backyard_box_last_detection`.
+
+The rest of the ID comes from the entity's name, e.g. "Top species (today)" becomes `top_species_today`, and the docs show the IDs a new install gets. Home Assistant sets the ID once, when the entity is first created, and never changes it, so an install that's older than a sensor rename keeps the old ID. To find the real ID, open the entity from the device page and check its settings. You can rename it there to match the docs, but anything that already uses the old ID (dashboards, automations) has to be updated by hand.
 
 ## Upgrading from 0.3.x
 
-0.4.0 renamed most sensors. Your existing sensors are moved to the new names automatically and keep their history. The exception is `daily_species`, which was removed. Change any automations or cards that used it to `daily_top_species`, which has the same list.
+0.4.0 renamed most sensors. Your existing sensors are moved to the new names automatically and keep their history. The exception is `daily_species`, which was removed. Change any automations or cards that used it to `top_species_today`, which has the same list.
 
 ## Filing a bug report
 
