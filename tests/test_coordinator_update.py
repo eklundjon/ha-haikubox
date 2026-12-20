@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from homeassistant.const import MAJOR_VERSION, MINOR_VERSION
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
@@ -24,10 +25,7 @@ from custom_components.haikubox.const import (
     TRIGGER_NEW_SPECIES,
     TRIGGER_WATCHED_SPECIES,
 )
-from custom_components.haikubox.coordinator import (
-    _UPDATE_FAILED_TAKES_RETRY_AFTER,
-    HaikuboxCoordinator,
-)
+from custom_components.haikubox.coordinator import HaikuboxCoordinator
 from custom_components.haikubox.sensor import (
     HaikuboxBatsTodaySensor,
     HaikuboxDailyTopSpeciesSensor,
@@ -207,9 +205,13 @@ def _rate_limited(retry_after: float) -> HaikuboxApiError:
 
 
 async def test_rate_limit_delays_next_refresh(hass: HomeAssistant) -> None:
-    """A 429 asking for longer than the poll interval sets retry_after (2025.12+)."""
+    """A 429 asking for longer than the poll interval sets retry_after (2025.12+).
+
+    Gated on the version, not on the coordinator's own feature check, so a
+    broken check fails here instead of taking the other branch.
+    """
     err = await _poll_with_detections_error(hass, _rate_limited(1800.0))
-    if _UPDATE_FAILED_TAKES_RETRY_AFTER:
+    if (MAJOR_VERSION, MINOR_VERSION) >= (2025, 12):
         assert err.retry_after == 1800
     else:
         assert getattr(err, "retry_after", None) is None

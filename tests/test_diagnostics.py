@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from types import SimpleNamespace
 
 from homeassistant.core import HomeAssistant
 
@@ -12,6 +11,7 @@ from custom_components.haikubox.diagnostics import (
     async_get_config_entry_diagnostics,
 )
 
+from .coordinator_helpers import make_coordinator
 from .ha_compat import MockConfigEntry
 
 SERIAL = "100000003d7c9f2b"
@@ -20,32 +20,31 @@ SERIAL = "100000003d7c9f2b"
 async def test_diagnostics_redacts_every_serial_bearing_field(
     hass: HomeAssistant,
 ) -> None:
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        unique_id=SERIAL,
-        title=f"Haikubox {SERIAL}",  # fallback title embeds the serial
-        data={CONF_SERIAL: SERIAL, CONF_DEVICE_NAME: f"Haikubox {SERIAL}"},
+    coordinator = make_coordinator(
+        hass,
+        serial=SERIAL,
+        data={CONF_DEVICE_NAME: f"Haikubox {SERIAL}"},
         options={"audio_enabled": True},
     )
-    entry.add_to_hass(hass)
-    entry.runtime_data = SimpleNamespace(
-        last_update_success=True,
-        baseline_species_count=42,
-        lifetime_species_count=87,
-        data={
-            "recent_detections": [],
-            "last_detection": {
-                "species": "American Robin",
-                "audio_url": f"/haikubox/cache/audio/{SERIAL}/abc123.flac",
-            },
-            "recent_events": [
-                {
-                    "species": "American Robin",
-                    "audio_url": f"/haikubox/cache/audio/{SERIAL.upper()}/abc123.flac",
-                }
-            ],
+    entry = coordinator.config_entry
+    # The fallback title embeds the serial.
+    hass.config_entries.async_update_entry(entry, title=f"Haikubox {SERIAL}")
+    entry.runtime_data = coordinator
+    coordinator._baseline_species_count = 42
+    coordinator._seen_species = {f"Bird {n}": "2026-01-01" for n in range(87)}
+    coordinator.data = {
+        "recent_detections": [],
+        "last_detection": {
+            "species": "American Robin",
+            "audio_url": f"/haikubox/cache/audio/{SERIAL}/abc123.flac",
         },
-    )
+        "recent_events": [
+            {
+                "species": "American Robin",
+                "audio_url": f"/haikubox/cache/audio/{SERIAL.upper()}/abc123.flac",
+            }
+        ],
+    }
 
     diag = await async_get_config_entry_diagnostics(hass, entry)
 
