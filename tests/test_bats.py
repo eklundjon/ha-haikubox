@@ -80,10 +80,10 @@ def test_split_detections() -> None:
     ]}
     birds, found_bats = split_detections(raw)
     assert [d["cn"] for d in found_bats["detections"]] == ["Fringed Myotis", "Bat"]
-    assert [d["cn"] for d in birds["detections"] if isinstance(d, dict)] == ["American Robin"]
+    assert [d["cn"] for d in birds["detections"]] == ["American Robin"]  # non-dict dropped
 
 
-@pytest.mark.parametrize("raw", [None, [], {"detections": "nope"}])
+@pytest.mark.parametrize("raw", [{}, {"detections": None}, {"detections": "nope"}])
 def test_split_detections_tolerates_bad_payloads(raw) -> None:
     assert split_detections(raw) == ({"detections": []}, {"detections": []})
 

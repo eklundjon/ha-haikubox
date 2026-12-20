@@ -13,32 +13,26 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from homeassistant.const import MAJOR_VERSION, MINOR_VERSION
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from custom_components.haikubox.api import HaikuboxApiClient, HaikuboxApiError
 from custom_components.haikubox.const import (
     CONF_NOTABLE_RARITY_WEIGHT,
-    CONF_SERIAL,
     CONF_WATCHED_SPECIES,
-    DOMAIN,
     EVENT_HAIKUBOX,
     TRIGGER_NEW_SPECIES,
     TRIGGER_WATCHED_SPECIES,
 )
-from custom_components.haikubox.coordinator import (
-    _UPDATE_FAILED_TAKES_RETRY_AFTER,
-    HaikuboxCoordinator,
-)
+from custom_components.haikubox.coordinator import HaikuboxCoordinator
 from custom_components.haikubox.sensor import (
     HaikuboxBatsTodaySensor,
     HaikuboxDailyTopSpeciesSensor,
     HaikuboxSpeciesDiversitySensor,
 )
 
-from .coordinator_helpers import ENTRY_ID, make_coordinator
-from .ha_compat import MockConfigEntry
+from .coordinator_helpers import add_entry, make_coordinator
 
 _NOW = datetime.now(UTC)
 _TODAY = _NOW.date()
@@ -89,12 +83,9 @@ async def _run_poll(hass) -> dict:
             return dict(_TODAY_COUNTS)
         return c._daily_counts.get(date_str, {})
 
-    async def fake_box_tz():
-        return UTC
 
-    c._fetch_detections = fake_detections
-    c._fetch_daily_count = fake_daily_count
-    c._async_box_tz = fake_box_tz
+    c._api.fetch_detections = fake_detections
+    c._api.fetch_daily_count = fake_daily_count
     return await c._async_update_data(), c
 
 
@@ -145,12 +136,9 @@ async def test_rarest_counts_use_todays_true_counts(
             return dict(_TODAY_COUNTS)
         return c._daily_counts.get(date_str, {})
 
-    async def fake_box_tz():
-        return UTC
 
-    c._fetch_detections = fake_detections
-    c._fetch_daily_count = fake_daily_count
-    c._async_box_tz = fake_box_tz
+    c._api.fetch_detections = fake_detections
+    c._api.fetch_daily_count = fake_daily_count
     data = await c._async_update_data()
 
     counts = {r["species"]: r["count"] for r in data["rarest_species"]}
@@ -179,12 +167,9 @@ async def _poll_with_detections_error(hass, err: Exception):
     async def fake_daily_count(date_str):
         return dict(_TODAY_COUNTS) if date_str == _TODAY.isoformat() else {}
 
-    async def fake_box_tz():
-        return UTC
 
-    c._fetch_detections = failing_detections
-    c._fetch_daily_count = fake_daily_count
-    c._async_box_tz = fake_box_tz
+    c._api.fetch_detections = failing_detections
+    c._api.fetch_daily_count = fake_daily_count
     with pytest.raises(UpdateFailed) as excinfo:
         await c._async_update_data()
     return excinfo.value
@@ -205,11 +190,8 @@ async def test_no_baseline_fails_the_poll(hass: HomeAssistant) -> None:
     async def failing_daily_count(date_str):
         raise HaikuboxApiError("down")
 
-    async def fake_box_tz():
-        return UTC
 
-    c._fetch_daily_count = failing_daily_count
-    c._async_box_tz = fake_box_tz
+    c._api.fetch_daily_count = failing_daily_count
     with pytest.raises(UpdateFailed) as excinfo:
         await c._async_update_data()
     assert excinfo.value.translation_key == "no_baseline"
@@ -223,9 +205,13 @@ def _rate_limited(retry_after: float) -> HaikuboxApiError:
 
 
 async def test_rate_limit_delays_next_refresh(hass: HomeAssistant) -> None:
-    """A 429 asking for longer than the poll interval sets retry_after (2025.12+)."""
+    """A 429 asking for longer than the poll interval sets retry_after (2025.12+).
+
+    Gated on the version, not on the coordinator's own feature check, so a
+    broken check fails here instead of taking the other branch.
+    """
     err = await _poll_with_detections_error(hass, _rate_limited(1800.0))
-    if _UPDATE_FAILED_TAKES_RETRY_AFTER:
+    if (MAJOR_VERSION, MINOR_VERSION) >= (2025, 12):
         assert err.retry_after == 1800
     else:
         assert getattr(err, "retry_after", None) is None
@@ -247,12 +233,9 @@ async def test_base_class_attributes_dont_shadow_methods(hass: HomeAssistant) ->
 
     DataUpdateCoordinator.__init__ sets instance attributes, and one with the
     same name as a method hides it: _retry_after (Home Assistant 2025.12+) did
-    exactly that (#126). The tests above build the coordinator with __new__, so
-    only a real __init__ shows it.
+    exactly that (#126), and the symptom showed up far from the cause.
     """
-    entry = MockConfigEntry(domain=DOMAIN, data={CONF_SERIAL: "TESTSERIAL"})
-    entry.add_to_hass(hass)
-    coordinator = HaikuboxCoordinator(hass, entry)
+    coordinator = make_coordinator(hass)
     methods = {
         name
         for name, value in vars(HaikuboxCoordinator).items()
@@ -279,12 +262,9 @@ async def test_daily_count_error_returns_none_instead_of_zero(
             raise HaikuboxApiError("transport error: transient blip")
         return c._daily_counts.get(date_str, {})
 
-    async def fake_box_tz():
-        return UTC
 
-    c._fetch_detections = fake_detections
-    c._fetch_daily_count = failing_today
-    c._async_box_tz = fake_box_tz
+    c._api.fetch_detections = fake_detections
+    c._api.fetch_daily_count = failing_today
 
     data = await c._async_update_data()
     assert data["today_total"] is None
@@ -323,13 +303,7 @@ async def test_audio_downloaded_before_events_fire(hass: HomeAssistant) -> None:
     watched_species) are cached BEFORE events fire so event.data['audio_url']
     is populated on fresh detections."""
     serial = "TESTSERIAL"
-    entry = MockConfigEntry(
-        domain=DOMAIN, unique_id=serial, data={CONF_SERIAL: serial}, entry_id=ENTRY_ID
-    )
-    entry.add_to_hass(hass)
-    dr.async_get(hass).async_get_or_create(
-        config_entry_id=entry.entry_id, identifiers={(DOMAIN, serial)}
-    )
+    add_entry(hass, serial=serial, device=True)
     captured: list[dict] = []
     hass.bus.async_listen(EVENT_HAIKUBOX, callback(lambda e: captured.append(e.data)))
 
@@ -386,12 +360,9 @@ async def test_audio_downloaded_before_events_fire(hass: HomeAssistant) -> None:
     async def fake_daily_count(date_str):
         return dict(_TODAY_COUNTS) if date_str == _TODAY.isoformat() else c._daily_counts.get(date_str, {})
 
-    async def fake_box_tz():
-        return UTC
 
-    c._fetch_detections = fake_detections
-    c._fetch_daily_count = fake_daily_count
-    c._async_box_tz = fake_box_tz
+    c._api.fetch_detections = fake_detections
+    c._api.fetch_daily_count = fake_daily_count
 
     await c._async_update_data()
     await hass.async_block_till_done()

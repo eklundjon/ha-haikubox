@@ -38,7 +38,7 @@ async def test_floor_reached_after_consecutive_404s(hass: HomeAssistant) -> None
     """A fresh box whose history is all 404 stops at the pre-install floor."""
     calls: list[str] = []
     c = make_coordinator(hass)
-    c._fetch_daily_count = _counter({}, calls)  # everything 404 -> None
+    c._api.fetch_daily_count = _counter({}, calls)  # everything 404 -> None
 
     changed, _ = await c._ensure_daily_counts(TODAY)
 
@@ -56,7 +56,7 @@ async def test_forward_fill_adds_newly_completed_day(hass: HomeAssistant) -> Non
     c._backfill_complete = True  # phase 2 (deep backfill) is skipped
     c._daily_counts = {(TODAY - timedelta(days=2)).isoformat(): {"Robin": 5}}
     yesterday = (TODAY - timedelta(days=1)).isoformat()
-    c._fetch_daily_count = _counter({yesterday: {"Robin": 8}}, calls)
+    c._api.fetch_daily_count = _counter({yesterday: {"Robin": 8}}, calls)
 
     changed, _ = await c._ensure_daily_counts(TODAY)
 
@@ -74,7 +74,7 @@ async def test_404_in_range_stored_as_empty_not_floor(hass: HomeAssistant) -> No
     c._daily_counts = {(TODAY - timedelta(days=3)).isoformat(): {"Robin": 5}}
     d1 = (TODAY - timedelta(days=1)).isoformat()
     d2 = (TODAY - timedelta(days=2)).isoformat()
-    c._fetch_daily_count = _counter({d1: None, d2: None}, calls)  # gap days 404
+    c._api.fetch_daily_count = _counter({d1: None, d2: None}, calls)  # gap days 404
 
     changed, _ = await c._ensure_daily_counts(TODAY)
 
@@ -94,7 +94,7 @@ async def test_no_change_when_history_already_complete(hass: HomeAssistant) -> N
         (TODAY - timedelta(days=1)).isoformat(): {"Robin": 1},
         (TODAY - timedelta(days=2)).isoformat(): {"Robin": 2},
     }
-    c._fetch_daily_count = _counter({}, calls)
+    c._api.fetch_daily_count = _counter({}, calls)
 
     changed, _ = await c._ensure_daily_counts(TODAY)
 
@@ -113,7 +113,7 @@ async def test_save_hands_the_store_a_snapshot(hass: HomeAssistant) -> None:
 
     c = make_coordinator(hass)
     c._daily_store = RecordingStore()
-    c._fetch_daily_count = _counter({}, [])
+    c._api.fetch_daily_count = _counter({}, [])
 
     await c._ensure_daily_counts(TODAY)
 
@@ -134,7 +134,7 @@ async def test_failed_request_reports_not_ok(hass: HomeAssistant) -> None:
             return {"American Robin": 5}
         raise HaikuboxApiError("HTTP 429: Too Many Requests", status=429)
 
-    c._fetch_daily_count = fetch
+    c._api.fetch_daily_count = fetch
     changed, ok = await c._ensure_daily_counts(TODAY)
 
     assert (changed, ok) == (True, False)
@@ -144,5 +144,5 @@ async def test_failed_request_reports_not_ok(hass: HomeAssistant) -> None:
 
 async def test_successful_requests_report_ok(hass: HomeAssistant) -> None:
     c = make_coordinator(hass)
-    c._fetch_daily_count = _counter({}, [])
+    c._api.fetch_daily_count = _counter({}, [])
     assert (await c._ensure_daily_counts(TODAY))[1] is True

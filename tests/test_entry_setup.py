@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import inspect
+import sys
 from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
+from types import ModuleType
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -14,7 +16,9 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 
 import custom_components.haikubox as integration
+from custom_components.haikubox.api import HaikuboxApiClient
 from custom_components.haikubox.const import (
+    CONF_AUDIO_ENABLED,
     CONF_BAT_SUPPORT,
     CONF_DEVICE_NAME,
     CONF_SERIAL,
@@ -65,12 +69,10 @@ def _patched_poll():
         # static path (needs the frontend wheel); not what we're exercising.
         patch("custom_components.haikubox.async_setup", return_value=True),
         patch.object(
-            HaikuboxCoordinator, "_fetch_detections", AsyncMock(return_value=_DETECTIONS)
+            HaikuboxApiClient, "fetch_detections", AsyncMock(return_value=_DETECTIONS)
         ),
-        patch.object(HaikuboxCoordinator, "_fetch_daily_count", _fake_daily_count),
-        patch.object(
-            HaikuboxCoordinator, "_async_box_tz", AsyncMock(return_value=UTC)
-        ),
+        patch.object(HaikuboxApiClient, "fetch_daily_count", _fake_daily_count),
+        patch.object(HaikuboxApiClient, "async_box_tz", AsyncMock(return_value=UTC)),
         # The image cache otherwise downloads species photos from S3.
         patch.object(
             ImageCache,
@@ -80,12 +82,14 @@ def _patched_poll():
     )
 
 
-async def _setup_entry(hass: HomeAssistant, **data) -> MockConfigEntry:
+async def _setup_entry(
+    hass: HomeAssistant, *, options: dict | None = None, **data
+) -> MockConfigEntry:
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=SERIAL,
         data={CONF_SERIAL: SERIAL, CONF_DEVICE_NAME: "Bird Shazam", **data},
-        options={},
+        options=options or {},
     )
     entry.add_to_hass(hass)
     with ExitStack() as stack:
@@ -149,14 +153,23 @@ async def test_remove_entry_cleans_storage(hass: HomeAssistant, hass_storage) ->
 
 
 async def test_entry_setup_without_ffmpeg(hass: HomeAssistant) -> None:
-    """Setup succeeds when ffmpeg is unavailable (regression for the crash where
-    _ffmpeg_binary let get_ffmpeg_manager's ValueError escape __init__)."""
-    with patch(
-        "custom_components.haikubox.coordinator._ffmpeg_binary", return_value=None
+    """Setup succeeds with audio on and no ffmpeg anywhere (regression for the
+    crash where _ffmpeg_binary let get_ffmpeg_manager's ValueError, raised when
+    the ffmpeg component isn't set up, escape __init__)."""
+
+    def _not_set_up(hass):
+        raise ValueError("ffmpeg component not initialized")
+
+    ffmpeg = ModuleType("homeassistant.components.ffmpeg")
+    ffmpeg.get_ffmpeg_manager = _not_set_up
+    with (
+        patch.dict(sys.modules, {"homeassistant.components.ffmpeg": ffmpeg}),
+        patch("shutil.which", return_value=None),
     ):
-        entry = await _setup_entry(hass)
+        entry = await _setup_entry(hass, options={CONF_AUDIO_ENABLED: True})
     assert entry.state is ConfigEntryState.LOADED
-    assert isinstance(entry.runtime_data, HaikuboxCoordinator)
+    assert entry.runtime_data._audio_enabled is True
+    assert entry.runtime_data._audio._ffmpeg is None
 
 
 async def test_daily_counts_store_serializes_off_loop(hass: HomeAssistant) -> None:

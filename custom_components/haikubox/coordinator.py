@@ -411,7 +411,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # UTC midnight. The box's tz comes from the API (it may differ from the
         # HA host's); until it resolves, dt_util.now() falls back to HA's tz.
         # (Supersedes the earlier UTC anchoring from issue #16.)
-        box_tz = await self._async_box_tz()
+        box_tz = await self._api.async_box_tz()
         today = dt_util.now(box_tz).date()
 
         # Today's TRUE per-species counts. The /detections feed is only a
@@ -427,7 +427,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # would dip to 0 for the poll.
         today_ok = True
         try:
-            today_all = await self._fetch_daily_count(today.isoformat()) or {}
+            today_all = await self._api.fetch_daily_count(today.isoformat()) or {}
         except HaikuboxApiError as err:
             _LOGGER.warning("Could not fetch today's daily count: %s", err)
             today_all = {}
@@ -463,7 +463,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # fills days as the deep backfill keeps accumulating them. No recorder →
         # skip cleanly for the day.
         if self._stats_imported_date != today:
-            if "recorder" not in (self.hass.config.components if self.hass else ()):
+            if "recorder" not in self.hass.config.components:
                 self._stats_imported_date = today
             elif self._daily_counts:
                 try:
@@ -473,7 +473,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     _LOGGER.warning("Could not import history statistics: %s", err)
 
         try:
-            fetched_raw = await self._fetch_detections(DAILY_WINDOW_HOURS)
+            fetched_raw = await self._api.fetch_detections(DAILY_WINDOW_HOURS)
         except HaikuboxApiError as err:
             raise _update_failed(
                 "cannot_connect", self._compute_retry_after(err), error=str(err)
@@ -1070,10 +1070,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Fetch the call clip first, so the event's audio_url finds it (the
             # headline audio step above only covers this poll's recent species).
             wav = self._latest_wav_by_species.get(record["sp_code"])
-            if (
-                wav and self._audio_enabled and self._audio
-                and record["classification"] != BAT
-            ):
+            if wav and self._audio_enabled and record["classification"] != BAT:
                 await self._audio.async_fetch(wav)
             self._fire_event(TRIGGER_FIRST_OF_DAY, record, local_date=local_today)
 
@@ -1199,7 +1196,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # be audible, which is planned separately.
             r["audio_url"] = (
                 self._audio.url_for(wav)
-                if (self._audio_enabled and self._audio and not is_bat_code(r.get("sp_code")))
+                if (self._audio_enabled and not is_bat_code(r.get("sp_code")))
                 else None
             )
         return records
@@ -1243,7 +1240,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "scientific_name": record.get("scientific_name"),
                 "sp_code": sp_code,
                 "image_url": record.get("image_url"),
-                "audio_url": self._audio.url_for(wav) if (wav and self._audio) else None,
+                "audio_url": self._audio.url_for(wav),
                 "last_seen": record.get("last_seen"),
                 "count": record.get("count"),
                 "rarity_score": record.get("rarity_score"),
@@ -1332,7 +1329,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # daily-count fetch. No-op-safe when the store is empty. Anchor to the
         # box's tz (resolved + cached here so the first poll reuses it — no
         # extra request); the window is 365 days, so the boundary day is moot.
-        self._rebuild_baseline(dt_util.now(await self._async_box_tz()).date())
+        self._rebuild_baseline(dt_util.now(await self._api.async_box_tz()).date())
 
         # One-time cleanup of the legacy stores that earlier versions wrote.
         # The trailing-window baseline supersedes yearly/seven_day, and the
@@ -1415,7 +1412,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             while budget > 0 and d >= range_start:
                 ds = d.isoformat()
                 if ds not in self._daily_counts:
-                    res = await self._fetch_daily_count(ds)
+                    res = await self._api.fetch_daily_count(ds)
                     budget -= 1
                     self._daily_counts[ds] = res if res is not None else {}
                     changed = True
@@ -1431,7 +1428,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 else:
                     cur = yesterday  # nothing known yet (phase 1 found no data)
                 while budget > 0 and self._backfill_misses < BACKFILL_STOP_AFTER_404:
-                    res = await self._fetch_daily_count(cur.isoformat())
+                    res = await self._api.fetch_daily_count(cur.isoformat())
                     budget -= 1
                     if res is None:                       # 404 → no detections: pre-install or offline
                         self._backfill_misses += 1
@@ -1874,17 +1871,12 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.serial,
             self.device_name,
             self._bird_days,
-            await self._async_box_tz(),
+            await self._api.async_box_tz(),
         )
 
     # ------------------------------------------------------------------
     # HTTP helpers
     # ------------------------------------------------------------------
-
-    # Thin bindings to the API client (kept as methods so a poll's network can
-    # be stubbed per-instance in tests; the HTTP logic lives in api.py).
-    async def _async_box_tz(self) -> tzinfo | None:
-        return await self._api.async_box_tz()
 
     def _compute_retry_after(self, err: HaikuboxApiError) -> float | None:
         """The API's Retry-After for a failed request, when it's worth honoring.
@@ -1897,11 +1889,5 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if seconds is None or (interval and seconds <= interval.total_seconds()):
             return None
         return seconds
-
-    async def _fetch_detections(self, hours: int) -> Any:
-        return await self._api.fetch_detections(hours)
-
-    async def _fetch_daily_count(self, date_str: str) -> dict[str, int] | None:
-        return await self._api.fetch_daily_count(date_str)
 
 

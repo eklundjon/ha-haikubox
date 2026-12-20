@@ -553,24 +553,19 @@ class HaikuboxHistoryDepthSensor(_HaikuboxSensor):
         earliest = self.coordinator.data.get("history_earliest")
         if not earliest:
             return None
-        try:
-            # `history_earliest` is a box-local calendar day; anchor the
-            # timestamp to the box's tz (HA's tz until it resolves).
-            tz = self.coordinator.box_timezone or dt_util.now().tzinfo
-            return datetime.fromisoformat(earliest).replace(tzinfo=tz)
-        except ValueError:
-            return None
+        # `history_earliest` is a box-local calendar day (the oldest key of the
+        # per-day history, so a valid ISO date); anchor the timestamp to the
+        # box's tz (HA's tz until it resolves).
+        tz = self.coordinator.box_timezone or dt_util.now().tzinfo
+        return datetime.fromisoformat(earliest).replace(tzinfo=tz)
 
     @property
     def extra_state_attributes(self) -> dict:
         earliest = self.coordinator.data.get("history_earliest")
         span = None
         if earliest:
-            try:
-                today = dt_util.now(self.coordinator.box_timezone).date()
-                span = (today - date.fromisoformat(earliest)).days
-            except ValueError:
-                span = None
+            today = dt_util.now(self.coordinator.box_timezone).date()
+            span = (today - date.fromisoformat(earliest)).days
         return {
             "days_recorded": self.coordinator.data.get("history_days_recorded", 0),
             "days_span": span,

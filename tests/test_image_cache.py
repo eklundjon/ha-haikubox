@@ -14,11 +14,15 @@ from .http_fakes import FakeResponse as _Resp
 
 
 class _Session:
+    """Answers every request with `resp`, or raises `exc`; records the URLs."""
+
     def __init__(self, resp: _Resp | None = None, exc: Exception | None = None):
         self._resp = resp
         self._exc = exc
+        self.urls: list[str] = []
 
     def get(self, url):
+        self.urls.append(url)
         if self._exc is not None:
             raise self._exc
         return self._resp
@@ -35,11 +39,13 @@ def _fresh(hass: HomeAssistant, session) -> ImageCache:
 
 
 async def test_fetch_caches_on_200(hass: HomeAssistant) -> None:
-    ic = _fresh(hass, _Session(_Resp(200, b"jpegbytes")))
+    session = _Session(_Resp(200, b"jpegbytes"))
+    ic = _fresh(hass, session)
     await ic.async_init()
 
     url = await ic.async_fetch("amerob")
 
+    assert session.urls == ["https://haikubox-images.s3.amazonaws.com/amerob.jpeg"]
     assert url == f"{CACHE_URL_BASE}/amerob.jpeg"
     assert "amerob" in ic._cached
     assert (ic._dir / "amerob.jpeg").read_bytes() == b"jpegbytes"

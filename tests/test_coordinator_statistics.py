@@ -47,12 +47,3 @@ async def test_noop_when_no_history(hass: HomeAssistant) -> None:
     with patch(_ADD_STATS) as mock_add:
         await c._import_history_statistics()
     mock_add.assert_not_called()
-
-
-async def test_skips_unparseable_day_keys(hass: HomeAssistant) -> None:
-    c = make_coordinator(hass)
-    c._daily_counts = {"not-a-date": {"Robin": 5}, "2026-05-31": {"Robin": 8}}
-    with patch(_ADD_STATS) as mock_add:
-        await c._import_history_statistics()
-    _, _, det_stats = mock_add.call_args_list[0].args
-    assert len(det_stats) == 1  # only the valid day

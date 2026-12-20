@@ -7,19 +7,16 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr
 
 from custom_components.haikubox import bats
 from custom_components.haikubox.const import (
+    CONF_BAT_SUPPORT,
     CONF_NOTABLE_RARITY_WEIGHT,
-    CONF_SERIAL,
     CONF_WATCHED_SPECIES,
-    DOMAIN,
     EVENT_HAIKUBOX,
 )
 
-from .coordinator_helpers import ENTRY_ID, make_coordinator
-from .ha_compat import MockConfigEntry
+from .coordinator_helpers import add_entry, make_coordinator
 
 SERIAL = "E4B063BBB044"
 _NOW = datetime.now(UTC)
@@ -55,13 +52,7 @@ def bundled_names(monkeypatch):
 
 @pytest.fixture
 def events(hass: HomeAssistant) -> list:
-    entry = MockConfigEntry(
-        domain=DOMAIN, unique_id=SERIAL, data={CONF_SERIAL: SERIAL}, entry_id=ENTRY_ID
-    )
-    entry.add_to_hass(hass)
-    dr.async_get(hass).async_get_or_create(
-        config_entry_id=entry.entry_id, identifiers={(DOMAIN, SERIAL)}
-    )
+    add_entry(hass, serial=SERIAL, device=True)
     captured: list = []
     hass.bus.async_listen(EVENT_HAIKUBOX, callback(lambda e: captured.append(e.data)))
     return captured
@@ -72,7 +63,7 @@ def _coordinator(hass, *, bat_support: bool, options: dict | None = None):
         hass,
         options={CONF_NOTABLE_RARITY_WEIGHT: 100, **(options or {})},
         serial=SERIAL,
-        _bat_support=bat_support,
+        data={CONF_BAT_SUPPORT: bat_support},
     )
     c._daily_counts = {
         (_TODAY - timedelta(days=n)).isoformat(): {
@@ -92,12 +83,9 @@ def _coordinator(hass, *, bat_support: bool, options: dict | None = None):
             return dict(_TODAY_COUNTS)
         return c._daily_counts.get(date_str, {})
 
-    async def fake_box_tz():
-        return UTC
 
-    c._fetch_detections = fake_detections
-    c._fetch_daily_count = fake_daily_count
-    c._async_box_tz = fake_box_tz
+    c._api.fetch_detections = fake_detections
+    c._api.fetch_daily_count = fake_daily_count
     return c
 
 
@@ -226,15 +214,33 @@ async def test_bat_activity(hass: HomeAssistant, events, prior_minutes_ago, fire
 
 
 async def test_last_bird_survives_a_night_of_bats(hass: HomeAssistant, events) -> None:
-    """The per-class records outlive the shared event buffer's turnover."""
+    """A night of bats that pushes every bird out of the shared 50-event buffer
+    leaves the last bird intact, through a restart too: it's stored on its own,
+    not derived from the buffer."""
     c = _coordinator(hass, bat_support=True)
     await c._async_update_data()
 
-    # A night of bats fills the shared buffer completely.
-    c._event_buffer = [
-        {"species": "Bat", "sp_code": "batbatbat", "last_seen": _iso(i)} for i in range(50)
+    # 60 bats, all newer than the robin heard 30 minutes ago; no bird since.
+    night = [
+        {"cn": "Bat", "sn": "", "spCode": "batbatbat",
+         "dt": (_NOW - timedelta(seconds=20 * i)).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        for i in range(1, 61)
     ]
-    assert c._class_head("bird")["species"] == "American Robin"
+
+    async def bats_only(hours):
+        return {"detections": night}
+
+    c._api.fetch_detections = bats_only
+    data = await c._async_update_data()
+
+    assert {e["species"] for e in c._event_buffer} <= _BAT_NAMES
+    assert data["last_detection"]["species"] in _BAT_NAMES
+    assert data["last_bird_detection"]["species"] == "American Robin"
+
+    restarted = _coordinator(hass, bat_support=True)
+    await restarted._async_setup()
+    assert {e["species"] for e in restarted._event_buffer} <= _BAT_NAMES
+    assert restarted._class_head("bird")["species"] == "American Robin"
 
 
 async def test_last_bat_found_under_a_morning_of_birds(hass: HomeAssistant, events) -> None:
@@ -251,7 +257,7 @@ async def test_last_bat_found_under_a_morning_of_birds(hass: HomeAssistant, even
     async def busy_morning(hours):
         return {"detections": morning + night}
 
-    c._fetch_detections = busy_morning
+    c._api.fetch_detections = busy_morning
     data = await c._async_update_data()
 
     assert data["last_detection"]["species"] == "American Robin"
@@ -330,7 +336,7 @@ async def test_headline_audio_caches_last_bird_when_bat_is_newest(
     async def fake_det(hours):
         return payload
 
-    c._fetch_detections = fake_det
+    c._api.fetch_detections = fake_det
     data = await c._async_update_data()
 
     assert data["notable_detection"]["species"] == "Northern Cardinal"

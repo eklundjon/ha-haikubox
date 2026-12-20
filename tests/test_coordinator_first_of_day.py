@@ -8,20 +8,16 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr
 
 from custom_components.haikubox.api import HaikuboxApiError
 from custom_components.haikubox.const import (
     CONF_BAT_SUPPORT,
-    CONF_SERIAL,
-    DOMAIN,
     EVENT_HAIKUBOX,
     TRIGGER_FIRST_OF_DAY,
 )
 from custom_components.haikubox.coordinator import _STORE_SUFFIXES
 
-from .coordinator_helpers import ENTRY_ID, make_coordinator
-from .ha_compat import MockConfigEntry
+from .coordinator_helpers import add_entry, make_coordinator
 
 SERIAL = "100000003d7c9f2b"
 CHICAGO = ZoneInfo("America/Chicago")
@@ -50,22 +46,13 @@ class DataStore:
 @pytest.fixture
 def ctx(hass: HomeAssistant):
     """Register the device and capture events; return (make, events)."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        unique_id=SERIAL,
-        data={CONF_SERIAL: SERIAL, CONF_BAT_SUPPORT: False},
-        entry_id=ENTRY_ID,
-    )
-    entry.add_to_hass(hass)
-    dr.async_get(hass).async_get_or_create(
-        config_entry_id=entry.entry_id, identifiers={(DOMAIN, SERIAL)}
-    )
+    add_entry(hass, serial=SERIAL, data={CONF_BAT_SUPPORT: False}, device=True)
     events: list = []
     hass.bus.async_listen(EVENT_HAIKUBOX, callback(lambda e: events.append(e)))
 
     def _make(**attrs):
         attrs.setdefault("_seen_today_store", DataStore())
-        return make_coordinator(hass, config_entry=entry, serial=SERIAL, **attrs)
+        return make_coordinator(hass, **attrs)
 
     return _make, events
 
@@ -365,12 +352,9 @@ def _poll_coordinator(make, today_counts: dict, detections: list, **attrs):
             return dict(today_counts[date_str])
         return c._daily_counts.get(date_str, {})
 
-    async def fake_box_tz():
-        return CHICAGO
-
-    c._fetch_detections = fake_detections
-    c._fetch_daily_count = fake_daily_count
-    c._async_box_tz = fake_box_tz
+    c._api.box_tz = CHICAGO
+    c._api.fetch_detections = fake_detections
+    c._api.fetch_daily_count = fake_daily_count
     return c
 
 

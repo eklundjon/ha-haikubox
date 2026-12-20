@@ -45,15 +45,15 @@ It's worth doing for anything that touches a Home Assistant API. Several of the 
 .venv-test/bin/python -m pytest -k rarity             # by keyword
 ```
 
-There are about 215 tests in `tests/`, mostly one file per module (`test_api.py`, `test_image_cache.py`, `test_device_trigger.py`, `test_bats.py`, and so on). The coordinator's tests are split across several files by topic: `test_coordinator_pure.py`, `_rarity`, `_backfill`, `_events`, `_statistics`, `_update`, `_bats` and `_first_of_day`. `test_blueprints.py` keeps the blueprints in step with the device triggers.
+There are about 295 tests in `tests/`, mostly one file per module (`test_api.py`, `test_image_cache.py`, `test_device_trigger.py`, `test_bats.py`, and so on). The coordinator's tests are split across several files by topic: `test_coordinator_pure.py`, `_rarity`, `_backfill`, `_events`, `_statistics`, `_update`, `_bats` and `_first_of_day`. `test_blueprints.py` keeps the blueprints in step with the device triggers.
 
 ### Building a coordinator in tests
 
-The real coordinator `__init__` sets up an aiohttp session, eight `Store` objects, the photo and audio caches, and the `DataUpdateCoordinator` base. Most tests don't need any of that:
+Tests build the coordinator with its real `__init__`, so a test coordinator has every attribute a real one does. An earlier helper skipped `__init__` and set attributes by hand, and every new attribute had to be added there too; when one was missed, tests and the smoke script broke far from the cause.
 
-- **`tests/coordinator_helpers.py`**: `make_coordinator(hass, ...)` creates a `HaikuboxCoordinator` with `__new__`, skipping `__init__`, and sets only what the test needs. It uses simple fakes (`FakeStore`, `FakeImages`) and sets the box's time zone to UTC. Tests that run a whole poll stub `c._fetch_*` and `c._async_box_tz` on the instance.
+- **`tests/coordinator_helpers.py`**: `make_coordinator(hass, ...)` adds a `MockConfigEntry` (serial, data and options as given) and builds a `HaikuboxCoordinator` from it. The `Store` objects are real, and the `hass` fixture mocks storage, so saves land in `hass_storage`, and a second coordinator built on the same `hass` loads them with `await c._async_setup()` (a restart). Only what would reach the network is swapped out: `c._api` is a `StubApi` (box time zone UTC; assign `c._api.fetch_detections` / `fetch_daily_count` to serve a poll, and an unstubbed fetch fails the test), and `c._images` is a `FakeImages`. A test that needs events fires them on a registered device: call `add_entry(hass, device=True)` first, and `make_coordinator` uses that entry.
 - **`tests/conftest.py`**: turns on `enable_custom_integrations` for every test so HA will load the integration (pytest-homeassistant does that anyway, PHACC doesn't), and has a `bypass_frontend_setup` fixture that stubs out `frontend`. The real frontend needs the large `home-assistant-frontend` package, which neither test package includes, and the tests don't touch the UI anyway. Its `hass_config_dir` gives each test an empty config directory under pytest's `tmp_path`, so files the tests write don't end up in `tests/testing_config` in the repo. PHACC has no such fixture, so in the minimum job the tests share one directory inside that package, and a test that writes files has to cope with what an earlier test left there.
-- **`tests/ha_compat.py`**: what differs between the two test packages and the Home Assistant versions they pin. Tests import `MockConfigEntry` from here, not from either package, and the Lovelace tests get their YAML-resources config here (`mode: yaml` before 2026.12, `resource_mode: yaml` from then on).
+- **`tests/ha_compat.py`**: what differs between the two test packages and the Home Assistant versions they pin. Tests import `MockConfigEntry` (and the smoke script `async_test_home_assistant` and `mock_storage`) from here, not from either package, and the Lovelace tests get their YAML-resources config here (`mode: yaml` before 2026.12, `resource_mode: yaml` from then on).
 
 `tests/test_api.py` tests `HaikuboxApiClient` directly with a small fake session, rather than mocking aiohttp inside the coordinator. That's one of the reasons the network code has its own module.
 
@@ -110,7 +110,7 @@ The minimum is a few points under the current coverage (about 90%), so a small c
 
 ## The refactor smoke test
 
-`scripts/coordinator_smoke.py` runs the real `HaikuboxCoordinator._async_update_data` on fixed, made-up data (no network, no Home Assistant) and prints a summary of the result:
+`scripts/coordinator_smoke.py` runs the real `HaikuboxCoordinator._async_update_data` on fixed, made-up data and prints a summary of the result. It builds the coordinator with `make_coordinator`, on a test Home Assistant from the HA test package with storage mocked, so there's no network and nothing is written:
 
 ```bash
 .venv-test/bin/python scripts/coordinator_smoke.py

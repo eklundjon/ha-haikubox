@@ -1,9 +1,16 @@
 """Drive the real HaikuboxCoordinator._async_update_data with canned,
-deterministic inputs (no network, no HA), and print a stable structural
-summary of the result. Used to prove behaviour-preserving refactors: run it
-before and after a change and diff the output.
+deterministic inputs (no network), and print a stable structural summary of the
+result. Used to prove behaviour-preserving refactors: run it before and after a
+change and diff the output.
 
     python scripts/coordinator_smoke.py
+
+Run it with .venv-test or .venv-min: it needs the HA test package
+(pytest-homeassistant or PHACC), not just Home Assistant.
+
+The coordinator is built the way the unit tests build it
+(tests/coordinator_helpers.py): its real __init__, on a test Home Assistant
+from the HA test package, with storage mocked and the network stubbed.
 
 Determinism: detection timestamps are generated relative to "now" so the
 recency/24h windows have stable membership, but raw timestamps are excluded
@@ -12,12 +19,17 @@ from the summary; notability is forced to pure-rarity (recency-independent).
 
 import asyncio
 import sys
+import tempfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
+
+from aiohttp.resolver import ThreadedResolver
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from custom_components.haikubox.const import CONF_NOTABLE_RARITY_WEIGHT  # noqa: E402
-from custom_components.haikubox.coordinator import HaikuboxCoordinator  # noqa: E402
+from tests.coordinator_helpers import make_coordinator  # noqa: E402
+from tests.ha_compat import async_test_home_assistant, mock_storage  # noqa: E402
 
 _NOW = datetime.now(UTC)
 
@@ -37,55 +49,28 @@ _DETECTIONS = {"detections": [
 ]}
 
 
-class _FakeStore:
-    async def async_load(self): return None
-    async def async_save(self, data): return None
-    async def async_remove(self): return None
-
-
-class _FakeImages:
-    async def async_init(self): return None
-    def url_for(self, sp_code): return f"/local/haikubox/{sp_code}.jpeg" if sp_code else None
-    async def async_fetch(self, sp_code): return f"/local/haikubox/{sp_code}.jpeg"
-
-
-class _FakeEntry:
-    options = {CONF_NOTABLE_RARITY_WEIGHT: 100}  # pure rarity → no "now" dependence
-
-
 async def main() -> None:
-    c = HaikuboxCoordinator.__new__(HaikuboxCoordinator)
-    c.serial = "TESTSERIAL"
-    c.device_name = "Test Box"
-    c.hass = None
-    c.config_entry = _FakeEntry()
-    c._box_tz = UTC
-    c._images = _FakeImages()
-    c._audio = None  # canned data has no wav → audio resolve short-circuits
-    c._audio_enabled = False
-    c._latest_wav_by_species = {}
-    c._event_buffer = []
-    c._prev_recent_species = None
-    c._seen_today = set()
-    c._seen_today_date = None
-    c._first_of_day_primed = False
-    c._first_of_day_tz = None
-    c._bat_support = False
-    c._last_by_class = {"bird": None, "bat": None}
-    c._prev_recent_bats = None
-    for attr in ("_store", "_sp_codes_store", "_sci_names_store", "_last_seen_store",
-                 "_daily_store", "_events_store", "_by_class_store",
-                 "_seen_today_store"):
-        setattr(c, attr, _FakeStore())
-    c._sp_codes, c._sci_names, c._last_seen, c._seen_species = {}, {}, {}, {}
-    c._baseline_ranks, c._baseline_species_count, c._baseline_items = {}, 0, []
-    c._reconciled_once = False
+    # The client session HA hands the coordinator wants an mDNS resolver, which
+    # needs HA's network integration; the test plugin swaps it out the same way.
+    with (
+        tempfile.TemporaryDirectory() as config_dir,
+        mock_storage(),
+        patch(
+            "homeassistant.helpers.aiohttp_client._async_make_resolver",
+            return_value=ThreadedResolver(),
+        ),
+    ):
+        async with async_test_home_assistant(config_dir=config_dir) as hass:
+            await _run(hass)
+
+
+async def _run(hass) -> None:
+    # Pure rarity, so notability doesn't depend on "now".
+    c = make_coordinator(hass, options={CONF_NOTABLE_RARITY_WEIGHT: 100})
 
     # Per-day history: 8 completed days + a deep tail, fully covering [today-8..
     # yesterday] with backfill_complete so _ensure_daily_counts fetches nothing.
     today = _NOW.date()
-    c._daily_counts = {}
-    c._bird_days_cache = None
     for n in range(1, 9):
         d = (today - timedelta(days=n)).isoformat()
         c._daily_counts[d] = {"American Robin": 80 + n, "Northern Cardinal": 30,
@@ -93,17 +78,14 @@ async def main() -> None:
     c._backfill_complete = True
     c._backfill_cursor = (today - timedelta(days=9)).isoformat()
     c._backfill_misses = 14
-    c._stats_imported_date = None
 
     async def fake_detections(hours): return _DETECTIONS
     async def fake_daily_count(date_str):
         if date_str == today.isoformat():
             return {"American Robin": 120, "Northern Cardinal": 44, "Barred Owl": 2}
         return c._daily_counts.get(date_str, {})
-    async def fake_box_tz(): return UTC
-    c._fetch_detections = fake_detections
-    c._fetch_daily_count = fake_daily_count
-    c._async_box_tz = fake_box_tz
+    c._api.fetch_detections = fake_detections
+    c._api.fetch_daily_count = fake_daily_count
 
     data = await c._async_update_data()
 

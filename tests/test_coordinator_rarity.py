@@ -23,18 +23,6 @@ def test_ranks_from_counts_orders_by_count_desc() -> None:
     assert items[0] == {"species": "Robin", "count": 10, "rank": 1}
 
 
-def test_ranks_from_counts_skips_blank_species() -> None:
-    # A blank species name is dropped from the result (real names only ever
-    # reach here — soundscape is filtered upstream). Note it still consumes a
-    # rank slot, so a surviving species can land at rank 2; we assert only that
-    # the blank is excluded, not the exact rank.
-    ranks, count, items = _ranks_from_counts({"Robin": 3, "": 99})
-    assert "" not in ranks
-    assert list(ranks) == ["Robin"]
-    assert count == 1
-    assert [i["species"] for i in items] == ["Robin"]
-
-
 def test_apply_rarity_scores_known_and_unknown() -> None:
     baseline = {"Robin": 1, "Cardinal": 2, "Owl": 3}
     detections = [

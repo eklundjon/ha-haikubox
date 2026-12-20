@@ -17,6 +17,7 @@ from custom_components.haikubox.api import (
 )
 
 SERIAL = "100000003d7c9f2b"
+BOX_URL = f"https://api.haikubox.com/haikubox/{SERIAL}"
 
 
 class _Resp:
@@ -74,6 +75,7 @@ async def test_daily_count_404_is_none() -> None:
 async def test_daily_count_parses_list() -> None:
     c = _client(_Resp(payload=[{"bird": "Robin", "count": 5}, {"bird": "Owl", "count": "2"}]))
     assert await c.fetch_daily_count("2026-06-01") == {"Robin": 5, "Owl": 2}
+    assert c._session.calls == [(f"{BOX_URL}/daily-count", {"date": "2026-06-01"})]
 
 
 async def test_daily_count_empty_list_is_empty_dict() -> None:
@@ -109,7 +111,9 @@ async def test_daily_count_raises_on_5xx() -> None:
 
 async def test_fetch_detections_returns_payload() -> None:
     payload = {"detections": [{"cn": "Robin", "spCode": "amerob"}]}
-    assert await _client(_Resp(payload=payload)).fetch_detections(24) == payload
+    c = _client(_Resp(payload=payload))
+    assert await c.fetch_detections(24) == payload
+    assert c._session.calls == [(f"{BOX_URL}/detections", {"hours": 24})]
 
 
 @pytest.mark.parametrize(
@@ -154,6 +158,7 @@ async def test_box_tz_resolves_from_api() -> None:
     assert tz is not None
     assert getattr(tz, "key", str(tz)) == "America/Chicago"
     assert c.box_tz is tz  # cached
+    assert c._session.calls == [(BOX_URL, None)]
 
 
 @pytest.mark.parametrize("exc", [aiohttp.ClientError("boom"), TimeoutError()])
@@ -183,13 +188,12 @@ async def test_box_tz_without_usable_zone_asked_once_a_day(payload) -> None:
 
 
 async def test_device_info_ok() -> None:
-    with patch.object(
-        api, "async_get_clientsession",
-        lambda hass: _Session(_Resp(payload={"haikuboxName": "Bird Shazam"})),
-    ):
+    session = _Session(_Resp(payload={"haikuboxName": "Bird Shazam"}))
+    with patch.object(api, "async_get_clientsession", lambda hass: session):
         assert await api.async_get_device_info(None, SERIAL) == {
             "haikuboxName": "Bird Shazam"
         }
+    assert session.calls == [(BOX_URL, None)]
 
 
 async def test_device_info_rejected_returns_none() -> None:

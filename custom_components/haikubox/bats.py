@@ -84,17 +84,20 @@ def classification(sp_code: str | None) -> str:
     return BAT if is_bat_code(sp_code) else BIRD
 
 
-def split_detections(raw: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+def split_detections(raw: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     """Split a /detections payload into (birds, bats), each in the same
-    `{"detections": [...]}` shape the normalizers expect. Anything that isn't
-    a well-formed item stays with the birds, which already ignore it."""
-    items = raw.get("detections", []) if isinstance(raw, dict) else []
+    `{"detections": [...]}` shape the normalizers expect.
+
+    This is where a malformed payload is cleaned up, so the normalizers don't
+    each have to: a `detections` that isn't a list counts as empty, and an
+    item that isn't a dict is dropped."""
+    items = raw.get("detections")
     if not isinstance(items, list):
         items = []
     birds, bats = [], []
     for item in items:
-        is_bat = isinstance(item, dict) and is_bat_code(item.get("spCode"))
-        (bats if is_bat else birds).append(item)
+        if isinstance(item, dict):
+            (bats if is_bat_code(item.get("spCode")) else birds).append(item)
     return {"detections": birds}, {"detections": bats}
 
 
