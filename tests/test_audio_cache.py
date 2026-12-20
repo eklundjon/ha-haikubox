@@ -294,6 +294,34 @@ async def test_fetch_cached_clip_skips_download(hass: HomeAssistant) -> None:
     assert session.calls == 1
 
 
+@pytest.mark.parametrize("status", [403, 404, 500])
+async def test_fetch_http_error_caches_nothing_and_retries(
+    hass: HomeAssistant, status: int
+) -> None:
+    # An expired signed URL or a server blip: no file, no play button, and not
+    # remembered as silent, so the next poll's fresh URL is fetched again.
+    cache, runs, session = _cache(hass, "aaaaaaaaaaaaaac7", ffmpeg="ffmpeg", peak=-40.0)
+    session.status = status
+
+    assert await cache.async_fetch(_WAV) is None
+    assert list(cache._dir.iterdir()) == []
+    assert runs == []
+    assert cache.url_for(_WAV) is None
+
+    session.status = 200
+    assert await cache.async_fetch(_WAV) is not None
+    assert session.calls == 2
+
+
+@pytest.mark.parametrize("ref", [None, "", "https://example.com"])
+async def test_fetch_without_a_clip_reference_makes_no_request(
+    hass: HomeAssistant, ref: str | None
+) -> None:
+    cache, _, session = _cache(hass, "aaaaaaaaaaaaaac8", ffmpeg="ffmpeg", peak=-40.0)
+    assert await cache.async_fetch(ref) is None
+    assert session.calls == 0
+
+
 _SHARED = "https://s3.us-east-005.backblazeb2.com/b/box_1797571100.flac?X-Amz-Signature=x"
 
 
