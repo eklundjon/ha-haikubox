@@ -85,6 +85,7 @@ async def main() -> None:
     # yesterday] with backfill_complete so _ensure_daily_counts fetches nothing.
     today = _NOW.date()
     c._daily_counts = {}
+    c._bird_days_cache = None
     for n in range(1, 9):
         d = (today - timedelta(days=n)).isoformat()
         c._daily_counts[d] = {"American Robin": 80 + n, "Northern Cardinal": 30,

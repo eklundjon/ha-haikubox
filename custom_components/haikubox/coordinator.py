@@ -6,7 +6,7 @@ import json
 import logging
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -219,6 +219,15 @@ def _ffmpeg_binary(hass: HomeAssistant) -> str | None:
         return which("ffmpeg")
 
 
+class _BirdDaysCache(NamedTuple):
+    """`_bird_days` as last computed, with the inputs it was computed from."""
+
+    history: dict[str, dict[str, int]]  # the _daily_counts dict itself
+    history_len: int
+    codes: dict[str, str]  # the _sp_codes dict itself
+    codes_len: int
+    days: dict[str, dict[str, int]]
+
 class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Polls the Haikubox API and normalises the response for sensors."""
 
@@ -310,6 +319,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_seen: dict[str, str] = {}             # species → last_seen ISO
         self._baseline_items: list[dict[str, Any]] = []    # trailing-window baseline [{species, count, rank}]
         self._daily_counts: dict[str, dict[str, int]] = {}  # date_str → {species: count}, full lifetime
+        self._bird_days_cache: _BirdDaysCache | None = None
         self._stats_imported_date: date | None = None    # long-term statistics backfill, once per box-day
         self._backfill_complete: bool = False            # reached the pre-install 404 floor
         self._backfill_cursor: str | None = None         # oldest date the deep backfill has probed
@@ -1495,13 +1505,36 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _bird_days(self) -> dict[str, dict[str, int]]:
         """The per-day history without bat rows — what every bird figure
         reads. The stored history keeps the bats, so turning bat support on
-        later needs no re-download. Computed on each use (a few thousand rows,
-        a handful of times per poll), so it always reflects bat names learned
-        since."""
-        return {
+        later needs no re-download.
+
+        Filtering a four-year history takes 20-30 ms on a desktop machine
+        (more on a Raspberry Pi), and a poll reads this several times, so the
+        result is cached. It's rebuilt when the
+        history gains a day or the species-code map gains an entry (a newly
+        learned bat code can turn a name into a bat). Days are only ever
+        added, never edited in place, so the two lengths are enough to tell.
+        Callers must not modify the returned dict."""
+        cache = self._bird_days_cache
+        if (
+            cache is not None
+            and cache.history is self._daily_counts
+            and cache.history_len == len(self._daily_counts)
+            and cache.codes is self._sp_codes
+            and cache.codes_len == len(self._sp_codes)
+        ):
+            return cache.days
+        days = {
             day: {sp: c for sp, c in counts.items() if not self._is_bat(sp)}
             for day, counts in self._daily_counts.items()
         }
+        self._bird_days_cache = _BirdDaysCache(
+            self._daily_counts,
+            len(self._daily_counts),
+            self._sp_codes,
+            len(self._sp_codes),
+            days,
+        )
+        return days
 
     def _rebuild_baseline(self, today: date) -> None:
         """Aggregate the trailing RARITY_WINDOW_DAYS of daily counts into the

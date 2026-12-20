@@ -359,3 +359,25 @@ async def test_bats_hidden_after_bat_support_turned_off(hass: HomeAssistant, eve
     assert _species(data["watched_species"]) == {"American Robin"}
     # The stored buffer keeps the bat, for turning bat support back on.
     assert any(e["species"] == "Fringed Myotis" for e in c._event_buffer)
+
+
+async def test_bird_days_cache_follows_history_and_codes(hass: HomeAssistant) -> None:
+    """_bird_days is cached, and rebuilt when the history gains a day or a new
+    code identifies a bat the bundled list doesn't name."""
+    c = make_coordinator(hass, serial=SERIAL)
+    day1 = (_TODAY - timedelta(days=2)).isoformat()
+    day2 = (_TODAY - timedelta(days=1)).isoformat()
+    c._daily_counts = {day1: {"American Robin": 5, "Bat": 2, "Hoary Shadow": 1}}
+
+    first = c._bird_days
+    assert first == {day1: {"American Robin": 5, "Hoary Shadow": 1}}
+    assert c._bird_days is first  # reused, not rebuilt
+
+    c._daily_counts[day2] = {"Northern Cardinal": 3}
+    assert c._bird_days == {
+        day1: {"American Robin": 5, "Hoary Shadow": 1},
+        day2: {"Northern Cardinal": 3},
+    }
+
+    c._sp_codes["Hoary Shadow"] = "HOASHA"  # learned from /detections: a bat
+    assert c._bird_days == {day1: {"American Robin": 5}, day2: {"Northern Cardinal": 3}}
