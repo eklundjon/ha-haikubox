@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from homeassistant.core import HomeAssistant
 
+from custom_components.haikubox import audio_cache
 from custom_components.haikubox.audio_cache import AudioCache
 from custom_components.haikubox.const import CACHE_URL_BASE
 
@@ -449,3 +450,29 @@ async def test_convert_legacy_skips_silent_clip(hass: HomeAssistant) -> None:
     await cache.async_convert_legacy(pause=0)
     assert runs == []
     assert (cache._dir / "aaaa.flac").exists()
+
+
+async def test_hung_ffmpeg_is_killed(hass: HomeAssistant, tmp_path: Path, monkeypatch) -> None:
+    """An ffmpeg that never finishes is killed after the timeout, and the
+    measure and encode steps carry on as if it had failed."""
+    pid_file = tmp_path / "pid"
+    hung = tmp_path / "ffmpeg"
+    hung.write_text(f"#!/bin/sh\necho $$ > {pid_file}\nexec sleep 30\n")
+    hung.chmod(0o755)
+    monkeypatch.setattr(audio_cache, "AUDIO_FFMPEG_TIMEOUT_S", 0.5)
+    cache = AudioCache(hass, None, SERIAL, ffmpeg_bin=str(hung))
+
+    started = time.monotonic()
+    assert await cache._measure_peak(tmp_path / "clip.flac") is None
+    assert await cache._run_ffmpeg("-i", "clip.flac", "out.m4a") is None
+    assert time.monotonic() - started < 5
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pid_file.read_text()), 0)  # gone, not left running
+
+
+async def test_missing_ffmpeg_at_run_time(hass: HomeAssistant, tmp_path: Path) -> None:
+    """ffmpeg removed after setup: measuring a clip reads as no level instead
+    of raising into the poll."""
+    cache = AudioCache(hass, None, SERIAL, ffmpeg_bin=str(tmp_path / "gone"))
+    assert await cache._measure_peak(tmp_path / "clip.flac") is None
+    assert await cache._run_ffmpeg("-version") is None

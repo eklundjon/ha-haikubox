@@ -15,6 +15,7 @@ from homeassistant.core import HomeAssistant
 from .const import (
     AUDIO_AAC_BITRATE,
     AUDIO_DETECTION_WINDOW_S,
+    AUDIO_FFMPEG_TIMEOUT_S,
     AUDIO_NORM_MAX_GAIN_DB,
     AUDIO_SILENCE_FLOOR_DB,
     AUDIO_TRIM_PAD_S,
@@ -309,14 +310,15 @@ class AudioCache:
 
     async def _measure_peak(self, path: Path, window: list[str] | None = None) -> float | None:
         """Return the clip's max_volume in dBFS via ffmpeg volumedetect, over
-        `window` (from _window) if given, else the whole file."""
-        proc = await asyncio.create_subprocess_exec(
-            self._ffmpeg, "-hide_banner", "-nostdin",
+        `window` (from _window) if given, else the whole file. None if ffmpeg
+        fails or reports no level."""
+        result = await self._ffmpeg_exec(
             *(window or []), "-i", str(path), "-af", "volumedetect", "-f", "null", "-",
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+            capture_stderr=True,
         )
-        _, stderr = await proc.communicate()
-        for line in stderr.decode("utf-8", "replace").splitlines():
+        if result is None:
+            return None
+        for line in result[1].decode("utf-8", "replace").splitlines():
             if "max_volume:" in line:
                 try:
                     return float(line.split("max_volume:")[1].split("dB")[0])
@@ -325,12 +327,36 @@ class AudioCache:
         return None
 
     async def _run_ffmpeg(self, *args: str) -> int | None:
-        proc = await asyncio.create_subprocess_exec(
-            self._ffmpeg, "-hide_banner", "-nostdin", *args,
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
-        )
-        await proc.wait()
-        return proc.returncode
+        """Run ffmpeg; its exit code, or None if it couldn't run or timed out."""
+        result = await self._ffmpeg_exec(*args)
+        return None if result is None else result[0]
+
+    async def _ffmpeg_exec(
+        self, *args: str, capture_stderr: bool = False
+    ) -> tuple[int | None, bytes] | None:
+        """Run ffmpeg with `args`, returning (exit code, stderr).
+
+        None if it can't start (the binary went away since setup) or runs
+        past AUDIO_FFMPEG_TIMEOUT_S, in which case it's killed. stderr is
+        captured only when asked for, and is b"" otherwise.
+        """
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                self._ffmpeg, "-hide_banner", "-nostdin", *args,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE if capture_stderr else asyncio.subprocess.DEVNULL,
+            )
+        except OSError as err:
+            _LOGGER.debug("Could not run ffmpeg: %s", err)
+            return None
+        try:
+            _, stderr = await asyncio.wait_for(proc.communicate(), AUDIO_FFMPEG_TIMEOUT_S)
+        except TimeoutError:
+            _LOGGER.debug("ffmpeg ran past %s s, killing it", AUDIO_FFMPEG_TIMEOUT_S)
+            proc.kill()
+            await proc.wait()
+            return None
+        return proc.returncode, stderr or b""
 
     @staticmethod
     def _swap(tmp: Path, path: Path, ok: bool) -> bool:

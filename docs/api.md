@@ -124,6 +124,8 @@ Each item's `wav` is a presigned URL to a FLAC recording, good for about an hour
 
 `clip_ref` in [`normalize.py`](../custom_components/haikubox/normalize.py) appends a positive `offset` to the URL as a media fragment (`…flac?…#t=14`), so it travels with `wav` through the coordinator without a second field. [`audio_cache.py`](../custom_components/haikubox/audio_cache.py) splits it off before downloading, then has ffmpeg measure the peak and encode only that window plus a second either side (`AUDIO_TRIM_PAD_S`). The cache key is the object path plus the offset, so two detections in one file get a clip each. With offset 0 the key is the path alone, the same as before trimming existed. Without ffmpeg the whole file is kept, untrimmed.
 
+An ffmpeg run that goes past `AUDIO_FFMPEG_TIMEOUT_S` (30 s) is killed, as it should take well under a second. A measurement that fails or times out counts as no level, and a failed encode keeps the raw FLAC, so a stuck ffmpeg costs one clip's normalization, not the poll.
+
 ## `GET /haikubox/<serial>/daily-count?date=<YYYY-MM-DD>`: daily counts
 
 **Code:** `HaikuboxApiClient.fetch_daily_count` in [`api.py`](../custom_components/haikubox/api.py), called through `_fetch_daily_count` and driven by `_ensure_daily_counts`.
