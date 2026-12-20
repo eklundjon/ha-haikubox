@@ -7,6 +7,7 @@ import asyncio
 import logging
 import os
 import shutil
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -119,6 +120,33 @@ async def test_prune_drops_clips_older_than_window(hass: HomeAssistant) -> None:
 
     remaining = {p.stem for p in cache._dir.glob("*.flac")}
     assert remaining == {"fresh"}
+
+
+class _ThreadCheckedIndex(dict):
+    """A clip index that records which thread removes entries."""
+
+    def __init__(self, *args: Any) -> None:
+        super().__init__(*args)
+        self.deleted_on: list[str] = []
+
+    def __delitem__(self, key: str) -> None:
+        self.deleted_on.append(threading.current_thread().name)
+        super().__delitem__(key)
+
+
+async def test_prune_updates_the_index_on_the_event_loop(hass: HomeAssistant) -> None:
+    """The files go on a worker thread, but the index changes on the event loop,
+    where async_convert_legacy iterates it."""
+    cache = AudioCache(hass, None, "aaaaaaaaaaaaaaa5")
+    _fresh_dir(cache._dir)
+    _write_clip(cache._dir, "fresh", age_days=1)
+    _write_clip(cache._dir, "stale", age_days=40)
+    cache._cached = _ThreadCheckedIndex({"fresh": "flac", "stale": "flac"})
+
+    await cache.async_prune(max_age_days=30, max_bytes=10_000)
+
+    assert dict(cache._cached) == {"fresh": "flac"}
+    assert cache._cached.deleted_on == [threading.current_thread().name]
 
 
 async def test_prune_trims_to_size_cap_oldest_first(hass: HomeAssistant) -> None:

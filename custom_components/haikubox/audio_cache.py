@@ -382,12 +382,21 @@ class AudioCache:
 
     async def async_prune(self, max_age_days: int, max_bytes: int) -> None:
         """Delete clips older than max_age_days, then the oldest until the
-        cache fits in max_bytes (once any FLAC conversion has finished)."""
-        cap = None if self._converting else max_bytes
-        await self._hass.async_add_executor_job(self._prune, max_age_days, cap)
+        cache fits in max_bytes (once any FLAC conversion has finished).
 
-    def _prune(self, max_age_days: int, max_bytes: int | None) -> None:
+        The files are deleted on a worker thread, and the index is updated
+        back here on the event loop, where async_convert_legacy reads it.
+        """
+        cap = None if self._converting else max_bytes
+        removed = await self._hass.async_add_executor_job(self._prune, max_age_days, cap)
+        for p in removed:
+            if self._cached.get(p.stem) == p.suffix[1:]:
+                del self._cached[p.stem]
+
+    def _prune(self, max_age_days: int, max_bytes: int | None) -> list[Path]:
+        """Delete the files async_prune describes; return the ones deleted."""
         cutoff = time.time() - max_age_days * 86400
+        removed: list[Path] = []
         kept: list[tuple[float, int, Path]] = []
         for p in self._clip_files():
             if "." in p.stem:
@@ -397,23 +406,30 @@ class AudioCache:
             except OSError:
                 continue
             if st.st_mtime < cutoff:
-                self._unlink(p)
+                if self._unlink(p):
+                    removed.append(p)
             else:
                 kept.append((st.st_mtime, st.st_size, p))
         if max_bytes is None:
-            return
+            return removed
         total = sum(size for _, size, _ in kept)
         kept.sort()  # oldest first
         for _, size, p in kept:
             if total <= max_bytes:
                 break
-            self._unlink(p)
+            if self._unlink(p):
+                removed.append(p)
             total -= size
+        return removed
 
-    def _unlink(self, p: Path) -> None:
+    @staticmethod
+    def _unlink(p: Path) -> bool:
+        """Delete a file, ignoring errors. Whether it was deleted.
+
+        Runs on a worker thread, so it leaves the index alone; see async_prune.
+        """
         try:
             p.unlink()
         except OSError:
-            return
-        if self._cached.get(p.stem) == p.suffix[1:]:
-            del self._cached[p.stem]
+            return False
+        return True
