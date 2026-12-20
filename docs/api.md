@@ -10,7 +10,7 @@ The integration only reads. It uses the public Haikubox API and the Haikubox ima
 |---|---|---|---|
 | `GET https://api.haikubox.com/haikubox/<serial>` | Setup and reconfigure; for the box's time zone, until a poll gets one (once a day while the reply has no usable zone) | None | `{ "haikuboxName": "<name>", "tz": "<IANA tz>", … }` |
 | `GET https://api.haikubox.com/haikubox/<serial>/detections?hours=24` | Once per poll | None | `{ "detections": [ {cn, sn, spCode, dt, wav, offset}, … ] }` |
-| `GET https://api.haikubox.com/haikubox/<serial>/daily-count?date=<YYYY-MM-DD>` | Newly finished days each poll, plus a one-time history download | None | `[ { "bird": "<name>", "count": <int> }, … ]`, or `404` for days before the box was installed |
+| `GET https://api.haikubox.com/haikubox/<serial>/daily-count?date=<YYYY-MM-DD>` | Today and any newly finished days each poll, plus a one-time history download | None | `[ { "bird": "<name>", "count": <int> }, … ]`, or `404` for days before the box was installed |
 | `GET https://haikubox-images.s3.amazonaws.com/<sp_code>.jpeg` | Once per species | None | JPEG |
 
 All requests use Home Assistant's shared `aiohttp` session (`async_get_clientsession(hass)`). There are no auth headers. The serial in the URL is all Haikubox needs.
@@ -32,9 +32,11 @@ sequenceDiagram
     Note over Coord,Store: _async_setup (once, before the first poll):<br/>load 7 .storage files + warm caches
     HA->>Coord: _async_update_data() - every 10 min
 
+    Coord->>API: GET /daily-count?date - today
+    API-->>Coord: today's species counts so far
     Coord->>API: GET /daily-count?date - newly-completed day(s) + backfill chunk
     API-->>Coord: per-day species counts, bats included (404 before install date)
-    Note right of Coord: aggregate the trailing 365 days<br/>into the rarity baseline
+    Note right of Coord: aggregate the trailing 365 days<br/>into the rarity baseline<br/>(today's counts if no day has data yet)
     Coord->>Store: save daily_counts (if changed)
 
     Coord->>API: GET /detections?hours=24
@@ -136,7 +138,7 @@ Returns one calendar day's count per species as `[{bird, count}]`. A day with no
 
 **Scoring.** `_rebuild_baseline` adds up the last `RARITY_WINDOW_DAYS` (365) of stored counts and turns them into a species → rank map with `_ranks_from_counts`. Rarity is the rank divided by the number of species: ranked 50th of 200 scores 0.25. A species that isn't in the map scores 1.0, the same as the rarest species that is. Because the window rolls, a species' score doesn't jump at New Year.
 
-**Failures.** `_async_setup` loads `_daily_counts` and rebuilds the baseline at startup, so rarity works right away after a restart. A `404` or empty response means no data for that day and isn't an error. Any other failure during the history download (a `429`, a 5xx, a timeout, a connection error) stops the download until the next poll, and doesn't count toward the 404 limit, so a rate limit or an outage on Haikubox's side can't be mistaken for the install date. The only case that raises `UpdateFailed` is a brand-new install whose very first download finds nothing. The sensors are unavailable until Home Assistant's automatic retry succeeds.
+**Failures.** `_async_setup` loads `_daily_counts` and rebuilds the baseline at startup, so rarity works right away after a restart. A `404` or empty response means no data for that day and isn't an error. Any other failure during the history download (a `429`, a 5xx, a timeout, a connection error) stops the download until the next poll, and doesn't count toward the 404 limit, so a rate limit or an outage on Haikubox's side can't be mistaken for the install date. The poll raises `UpdateFailed` only when there's no baseline and a download failed, i.e. a new install whose first history download, or today's count, didn't come through. The sensors are unavailable until Home Assistant's automatic retry succeeds. A box with no completed day of detections in the rarity window (usually one set up on its first day) ranks from today's counts until a day completes. Before its first detection there's nothing to rank, and the poll goes ahead without a baseline.
 
 ## Images
 
@@ -176,7 +178,8 @@ The poll interval and recent window are in the options flow's **Advanced** secti
 | `/daily-count` returns `404` | No data for that day, or the box didn't exist yet. Not an error. |
 | `/daily-count` fails during history download (`429`, 5xx, timeout, connection error, unreadable reply) | Warning logged, download stops until the next poll, progress is saved, the 404 count isn't advanced, and the baseline is rebuilt from saved history |
 | Today's `/daily-count` fails | Today's figures (detections and species today, diversity, the bat counts) are `unknown` for the poll, not 0, which the recorder would take as a counter reset |
-| No saved history and the first download finds nothing | `UpdateFailed`; sensors unavailable until the next good poll. HA retries a new install's first refresh automatically. |
+| No completed day with detections, and a download failed | `UpdateFailed`; sensors unavailable until the next good poll. HA retries a new install's first refresh automatically. |
+| No completed day with detections yet (a box set up today) | Rarity ranks from today's counts until a day completes; before the first detection there's nothing to rank |
 | Image download returns non-200 | Card uses the S3 URL; the next poll tries to save it again |
 | Image download raises or times out | Same, and it's logged at DEBUG |
 | `/haikubox/<serial>` fails after setup (the time zone lookup) | HA's time zone is used and the next poll asks again. A reply with no usable zone is asked again the next day. |

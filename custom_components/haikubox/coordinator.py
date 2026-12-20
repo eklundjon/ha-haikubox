@@ -386,21 +386,49 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         box_tz = await self._async_box_tz()
         today = dt_util.now(box_tz).date()
 
+        # Today's TRUE per-species counts. The /detections feed is only a
+        # ≤5-per-species recency sample, so daily *volume* and diversity must
+        # come from /daily-count (the same source as the rarity baseline).
+        # Today is a partial, still-accumulating calendar day; fetched fresh
+        # each poll, first, since a box with no completed day yet ranks from
+        # it (below). On a transient error, everything built from today's
+        # counts is None (unknown) rather than 0 or empty: today_total and
+        # bat_today_total are TOTAL_INCREASING, so a bogus 0 mid-day would be
+        # treated by HA's recorder as a counter reset and double-count the day
+        # on recovery, and the diversity, top-species and bats-today sensors
+        # would dip to 0 for the poll.
+        today_ok = True
+        try:
+            today_all = await self._fetch_daily_count(today.isoformat()) or {}
+        except HaikuboxApiError as err:
+            _LOGGER.warning("Could not fetch today's daily count: %s", err)
+            today_all = {}
+            today_ok = False
+
         # Keep the per-day counts store fresh (fetch newly-completed days +
         # a throttled chunk of historical backfill), then rebuild the rarity
         # baseline by aggregating the trailing RARITY_WINDOW_DAYS. This slides
         # continuously, so it never resets on Jan 1 the way /yearly-count did.
-        daily_changed = await self._ensure_daily_counts(today)
+        daily_changed, history_ok = await self._ensure_daily_counts(today)
         self._rebuild_baseline(today)
 
-        # If we still have no baseline, every rarity_score would collapse to
-        # 1.0 and notable_species / rarest_species would lose their meaning.
-        # Fail loudly instead of computing silently-wrong rankings. Only a true
-        # fresh install whose first /daily-count fetch failed reaches here; any
-        # prior success rehydrates _daily_counts from .storage at load time, and
-        # HA retries the first refresh automatically, so this self-heals.
+        # No baseline: no completed day in the rarity window holds a bird.
+        # If a download failed, fail loudly instead of computing silently-wrong
+        # rankings: that's a fresh install whose first /daily-count fetch
+        # failed (any prior success rehydrates _daily_counts from .storage at
+        # load time), and HA retries the first refresh automatically, so this
+        # self-heals. If both succeeded, the box has no completed day with
+        # data yet (set up on its first day) or was silent all window, so rank
+        # from today's counts until a completed day lands. Before the box's
+        # first detection there's nothing to rank, and the poll goes ahead
+        # with an empty baseline rather than failing until morning.
         if not self._baseline_ranks:
-            raise _update_failed("no_baseline")
+            if not (history_ok and today_ok):
+                raise _update_failed("no_baseline")
+            today_birds, _ = split_counts(today_all, self._is_bat)
+            self._baseline_ranks, self._baseline_species_count, self._baseline_items = (
+                _ranks_from_counts(today_birds)
+            )
 
         # Backfill HA long-term statistics straight from the per-day counts store
         # (no API call). Once per box-local calendar day; idempotent, so it also
@@ -732,23 +760,8 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._bat_support:
             self._fire_bat_events(bat_recent, newly_seen_bats, bat_events, prior_bat)
 
-        # Today's TRUE per-species counts. The /detections feed is only a
-        # ≤5-per-species recency sample, so daily *volume* and diversity must
-        # come from /daily-count (the same source as the rarity baseline).
-        # Today is a partial, still-accumulating calendar day; fetched fresh
-        # each poll. On a transient error, everything built from today's
-        # counts is None (unknown) rather than 0 or empty: today_total and
-        # bat_today_total are TOTAL_INCREASING, so a bogus 0 mid-day would be
-        # treated by HA's recorder as a counter reset and double-count the day
-        # on recovery, and the diversity, top-species and bats-today sensors
-        # would dip to 0 for the poll.
-        today_ok = True
-        try:
-            today_all = await self._fetch_daily_count(today.isoformat()) or {}
-        except HaikuboxApiError as err:
-            _LOGGER.warning("Could not fetch today's daily count: %s", err)
-            today_all = {}
-            today_ok = False
+        # Split today's counts (fetched at the top) now, so bat names learned
+        # from this poll's detections count.
         today_species, today_bats = split_counts(today_all, self._is_bat)
         today_total = sum(today_species.values()) if today_ok else None
 
@@ -1312,11 +1325,13 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if await self._audio.async_convert_legacy():
             await self.async_request_refresh()
 
-    async def _ensure_daily_counts(self, today: date) -> bool:
+    async def _ensure_daily_counts(self, today: date) -> tuple[bool, bool]:
         """Keep _daily_counts current and gap-free, then extend history.
 
-        Returns whether `_daily_counts` changed this poll (so callers can skip
-        work — e.g. the first-seen reconciliation — when nothing new arrived).
+        Returns (changed, ok): whether `_daily_counts` changed this poll (so
+        callers can skip work — e.g. the first-seen reconciliation — when
+        nothing new arrived), and whether every request this poll succeeded
+        (so an empty baseline can be told apart from a failed download).
 
         Two phases per poll share one throttled budget:
 
@@ -1348,6 +1363,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         budget = HISTORY_BACKFILL_CHUNK if window_covered else RARITY_BACKFILL_CHUNK
         changed = False
+        ok = True
         try:
             # Phase 1 — fill gaps in [oldest known .. yesterday], newest-first.
             range_start = (
@@ -1399,6 +1415,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "Could not fetch daily counts, pausing the backfill until the next poll: %s",
                 err,
             )
+            ok = False
         finally:
             if changed:
                 # The store serializes on a worker thread while the loop runs
@@ -1412,7 +1429,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         "misses": self._backfill_misses,
                     }
                 )
-        return changed
+        return changed, ok
 
     def _reconcile_first_seen(self, today: date, live: set[str]) -> bool:
         """Reconcile the lifetime first-seen log against the TRUE per-day history.
