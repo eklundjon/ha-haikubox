@@ -7,6 +7,7 @@ from datetime import date, timedelta
 import pytest
 from homeassistant.core import HomeAssistant
 
+from custom_components.haikubox.api import HaikuboxApiError
 from custom_components.haikubox.const import BACKFILL_STOP_AFTER_404
 
 from .coordinator_helpers import make_coordinator
@@ -39,7 +40,7 @@ async def test_floor_reached_after_consecutive_404s(hass: HomeAssistant) -> None
     c = make_coordinator(hass)
     c._fetch_daily_count = _counter({}, calls)  # everything 404 -> None
 
-    changed = await c._ensure_daily_counts(TODAY)
+    changed, _ = await c._ensure_daily_counts(TODAY)
 
     assert changed is True
     assert c._backfill_complete is True
@@ -57,7 +58,7 @@ async def test_forward_fill_adds_newly_completed_day(hass: HomeAssistant) -> Non
     yesterday = (TODAY - timedelta(days=1)).isoformat()
     c._fetch_daily_count = _counter({yesterday: {"Robin": 8}}, calls)
 
-    changed = await c._ensure_daily_counts(TODAY)
+    changed, _ = await c._ensure_daily_counts(TODAY)
 
     assert changed is True
     assert c._daily_counts[yesterday] == {"Robin": 8}
@@ -75,7 +76,7 @@ async def test_404_in_range_stored_as_empty_not_floor(hass: HomeAssistant) -> No
     d2 = (TODAY - timedelta(days=2)).isoformat()
     c._fetch_daily_count = _counter({d1: None, d2: None}, calls)  # gap days 404
 
-    changed = await c._ensure_daily_counts(TODAY)
+    changed, _ = await c._ensure_daily_counts(TODAY)
 
     assert changed is True
     assert c._daily_counts[d1] == {}
@@ -95,7 +96,7 @@ async def test_no_change_when_history_already_complete(hass: HomeAssistant) -> N
     }
     c._fetch_daily_count = _counter({}, calls)
 
-    changed = await c._ensure_daily_counts(TODAY)
+    changed, _ = await c._ensure_daily_counts(TODAY)
 
     assert changed is False
     assert calls == []
@@ -120,3 +121,28 @@ async def test_save_hands_the_store_a_snapshot(hass: HomeAssistant) -> None:
     days = saved[-1]["days"]
     assert days == c._daily_counts
     assert days is not c._daily_counts
+
+
+async def test_failed_request_reports_not_ok(hass: HomeAssistant) -> None:
+    """A request that fails pauses the backfill, keeps what it got, and says
+    so, so the poll can tell a failed download from an empty history."""
+    c = make_coordinator(hass)
+    yesterday = (TODAY - timedelta(days=1)).isoformat()
+
+    async def fetch(date_str: str):
+        if date_str == yesterday:
+            return {"American Robin": 5}
+        raise HaikuboxApiError("HTTP 429: Too Many Requests", status=429)
+
+    c._fetch_daily_count = fetch
+    changed, ok = await c._ensure_daily_counts(TODAY)
+
+    assert (changed, ok) == (True, False)
+    assert c._daily_counts == {yesterday: {"American Robin": 5}}
+    assert c._backfill_misses == 0
+
+
+async def test_successful_requests_report_ok(hass: HomeAssistant) -> None:
+    c = make_coordinator(hass)
+    c._fetch_daily_count = _counter({}, [])
+    assert (await c._ensure_daily_counts(TODAY))[1] is True
