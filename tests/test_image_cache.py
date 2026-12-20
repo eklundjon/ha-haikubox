@@ -6,23 +6,11 @@ import aiohttp
 import pytest
 from homeassistant.core import HomeAssistant
 
+from custom_components.haikubox import image_cache
 from custom_components.haikubox.const import CACHE_URL_BASE, IMAGES_BASE
 from custom_components.haikubox.image_cache import ImageCache
 
-
-class _Resp:
-    def __init__(self, status: int, data: bytes = b""):
-        self.status = status
-        self._data = data
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *exc):
-        return False
-
-    async def read(self) -> bytes:
-        return self._data
+from .http_fakes import FakeResponse as _Resp
 
 
 class _Session:
@@ -84,3 +72,35 @@ async def test_fetch_uses_cache_second_time(hass: HomeAssistant) -> None:
     # second call must resolve from the in-memory cache without the session
     ic._session = None
     assert await ic.async_fetch("amerob") == f"{CACHE_URL_BASE}/amerob.jpeg"
+
+
+async def test_disk_error_falls_back_to_remote(hass: HomeAssistant) -> None:
+    """A photo that can't be written (here a read-only cache dir) falls back to
+    the remote URL instead of failing the poll, and leaves no file behind."""
+    ic = _fresh(hass, _Session(_Resp(200, b"jpegbytes")))
+    await ic.async_init()
+    ic._dir.chmod(0o500)
+    try:
+        assert await ic.async_fetch("cedwax") == f"{IMAGES_BASE}/cedwax.jpeg"
+    finally:
+        ic._dir.chmod(0o755)
+    assert "cedwax" not in ic._cached
+    assert not list(ic._dir.glob("cedwax.*"))
+
+
+async def test_init_drops_an_interrupted_write(hass: HomeAssistant) -> None:
+    """A temporary file left by a restart mid-write is removed, not indexed."""
+    ic = _fresh(hass, _Session())
+    (ic._dir / "amegfi.jpeg.tmp").write_bytes(b"half a ph")
+    await ic.async_init()
+    assert "amegfi" not in ic._cached
+    assert not (ic._dir / "amegfi.jpeg.tmp").exists()
+
+
+async def test_oversized_photo_falls_back_to_remote(hass: HomeAssistant, monkeypatch) -> None:
+    monkeypatch.setattr(image_cache, "MAX_IMAGE_DOWNLOAD_BYTES", 8)
+    ic = _fresh(hass, _Session(_Resp(200, b"far too many bytes")))
+    await ic.async_init()
+    assert await ic.async_fetch("bkcchi") == f"{IMAGES_BASE}/bkcchi.jpeg"
+    assert "bkcchi" not in ic._cached
+    assert not list(ic._dir.glob("bkcchi.*"))

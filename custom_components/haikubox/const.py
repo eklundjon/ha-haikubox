@@ -196,6 +196,15 @@ CONF_AUDIO_CACHE_DAYS = "audio_cache_days"
 DEFAULT_AUDIO_CACHE_DAYS = 0
 MAX_AUDIO_BYTES = 1024**3  # 1 GiB per box
 AUDIO_AAC_BITRATE = "64k"
+# An ffmpeg run on one clip takes well under a second. One that hangs (a
+# stalled filesystem, a broken build) is killed after this, so it can't stall
+# the poll that's waiting on it.
+AUDIO_FFMPEG_TIMEOUT_S = 30
+# Download caps, so a bad reply can't fill memory. The largest raw clips (30 s
+# on 12-character boxes) run to about 0.5 MB, 3 s bat clips at 192 kHz to about
+# 1 MB, and photos to about 200 KB, so both caps leave plenty of room.
+MAX_CLIP_DOWNLOAD_BYTES = 32 * 1024**2
+MAX_IMAGE_DOWNLOAD_BYTES = 10 * 1024**2
 
 # Detection clips are often very quiet (faint/distant calls peak around -35 dB,
 # some near -54 dB), so without normalization many are inaudible. Peak-normalize

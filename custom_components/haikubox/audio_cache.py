@@ -15,13 +15,16 @@ from homeassistant.core import HomeAssistant
 from .const import (
     AUDIO_AAC_BITRATE,
     AUDIO_DETECTION_WINDOW_S,
+    AUDIO_FFMPEG_TIMEOUT_S,
     AUDIO_NORM_MAX_GAIN_DB,
     AUDIO_SILENCE_FLOOR_DB,
     AUDIO_TRIM_PAD_S,
     CACHE_DIR_NAME,
     CACHE_URL_BASE,
     DEFAULT_AUDIO_NORM_TARGET,
+    MAX_CLIP_DOWNLOAD_BYTES,
 )
+from .download import DownloadTooLarge, read_capped
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -203,10 +206,10 @@ class AudioCache:
                 if resp.status != 200:
                     _LOGGER.debug("Audio clip fetch HTTP %s", resp.status)
                     return None
-                data = await resp.read()
+                data = await read_capped(resp, MAX_CLIP_DOWNLOAD_BYTES)
             async with aiofiles.open(src, "wb") as f:
                 await f.write(data)
-        except (aiohttp.ClientError, OSError) as err:  # OSError covers TimeoutError
+        except (aiohttp.ClientError, OSError, DownloadTooLarge) as err:  # OSError covers TimeoutError
             _LOGGER.debug("Could not cache audio clip: %s", err)
             return None
         ext = "flac"
@@ -309,14 +312,15 @@ class AudioCache:
 
     async def _measure_peak(self, path: Path, window: list[str] | None = None) -> float | None:
         """Return the clip's max_volume in dBFS via ffmpeg volumedetect, over
-        `window` (from _window) if given, else the whole file."""
-        proc = await asyncio.create_subprocess_exec(
-            self._ffmpeg, "-hide_banner", "-nostdin",
+        `window` (from _window) if given, else the whole file. None if ffmpeg
+        fails or reports no level."""
+        result = await self._ffmpeg_exec(
             *(window or []), "-i", str(path), "-af", "volumedetect", "-f", "null", "-",
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+            capture_stderr=True,
         )
-        _, stderr = await proc.communicate()
-        for line in stderr.decode("utf-8", "replace").splitlines():
+        if result is None:
+            return None
+        for line in result[1].decode("utf-8", "replace").splitlines():
             if "max_volume:" in line:
                 try:
                     return float(line.split("max_volume:")[1].split("dB")[0])
@@ -325,12 +329,36 @@ class AudioCache:
         return None
 
     async def _run_ffmpeg(self, *args: str) -> int | None:
-        proc = await asyncio.create_subprocess_exec(
-            self._ffmpeg, "-hide_banner", "-nostdin", *args,
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
-        )
-        await proc.wait()
-        return proc.returncode
+        """Run ffmpeg; its exit code, or None if it couldn't run or timed out."""
+        result = await self._ffmpeg_exec(*args)
+        return None if result is None else result[0]
+
+    async def _ffmpeg_exec(
+        self, *args: str, capture_stderr: bool = False
+    ) -> tuple[int | None, bytes] | None:
+        """Run ffmpeg with `args`, returning (exit code, stderr).
+
+        None if it can't start (the binary went away since setup) or runs
+        past AUDIO_FFMPEG_TIMEOUT_S, in which case it's killed. stderr is
+        captured only when asked for, and is b"" otherwise.
+        """
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                self._ffmpeg, "-hide_banner", "-nostdin", *args,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE if capture_stderr else asyncio.subprocess.DEVNULL,
+            )
+        except OSError as err:
+            _LOGGER.debug("Could not run ffmpeg: %s", err)
+            return None
+        try:
+            _, stderr = await asyncio.wait_for(proc.communicate(), AUDIO_FFMPEG_TIMEOUT_S)
+        except TimeoutError:
+            _LOGGER.debug("ffmpeg ran past %s s, killing it", AUDIO_FFMPEG_TIMEOUT_S)
+            proc.kill()
+            await proc.wait()
+            return None
+        return proc.returncode, stderr or b""
 
     @staticmethod
     def _swap(tmp: Path, path: Path, ok: bool) -> bool:
@@ -356,12 +384,21 @@ class AudioCache:
 
     async def async_prune(self, max_age_days: int, max_bytes: int) -> None:
         """Delete clips older than max_age_days, then the oldest until the
-        cache fits in max_bytes (once any FLAC conversion has finished)."""
-        cap = None if self._converting else max_bytes
-        await self._hass.async_add_executor_job(self._prune, max_age_days, cap)
+        cache fits in max_bytes (once any FLAC conversion has finished).
 
-    def _prune(self, max_age_days: int, max_bytes: int | None) -> None:
+        The files are deleted on a worker thread, and the index is updated
+        back here on the event loop, where async_convert_legacy reads it.
+        """
+        cap = None if self._converting else max_bytes
+        removed = await self._hass.async_add_executor_job(self._prune, max_age_days, cap)
+        for p in removed:
+            if self._cached.get(p.stem) == p.suffix[1:]:
+                del self._cached[p.stem]
+
+    def _prune(self, max_age_days: int, max_bytes: int | None) -> list[Path]:
+        """Delete the files async_prune describes; return the ones deleted."""
         cutoff = time.time() - max_age_days * 86400
+        removed: list[Path] = []
         kept: list[tuple[float, int, Path]] = []
         for p in self._clip_files():
             if "." in p.stem:
@@ -371,23 +408,30 @@ class AudioCache:
             except OSError:
                 continue
             if st.st_mtime < cutoff:
-                self._unlink(p)
+                if self._unlink(p):
+                    removed.append(p)
             else:
                 kept.append((st.st_mtime, st.st_size, p))
         if max_bytes is None:
-            return
+            return removed
         total = sum(size for _, size, _ in kept)
         kept.sort()  # oldest first
         for _, size, p in kept:
             if total <= max_bytes:
                 break
-            self._unlink(p)
+            if self._unlink(p):
+                removed.append(p)
             total -= size
+        return removed
 
-    def _unlink(self, p: Path) -> None:
+    @staticmethod
+    def _unlink(p: Path) -> bool:
+        """Delete a file, ignoring errors. Whether it was deleted.
+
+        Runs on a worker thread, so it leaves the index alone; see async_prune.
+        """
         try:
             p.unlink()
         except OSError:
-            return
-        if self._cached.get(p.stem) == p.suffix[1:]:
-            del self._cached[p.stem]
+            return False
+        return True

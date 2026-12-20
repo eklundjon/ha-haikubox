@@ -7,6 +7,7 @@ import asyncio
 import logging
 import os
 import shutil
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -14,8 +15,11 @@ from typing import Any
 import pytest
 from homeassistant.core import HomeAssistant
 
+from custom_components.haikubox import audio_cache
 from custom_components.haikubox.audio_cache import AudioCache
 from custom_components.haikubox.const import CACHE_URL_BASE
+
+from .http_fakes import FakeResponse as _Resp
 
 SERIAL = "100000003d7c9f2b"
 _MARKER = "ffmpeg is unavailable"
@@ -120,6 +124,33 @@ async def test_prune_drops_clips_older_than_window(hass: HomeAssistant) -> None:
     assert remaining == {"fresh"}
 
 
+class _ThreadCheckedIndex(dict):
+    """A clip index that records which thread removes entries."""
+
+    def __init__(self, *args: Any) -> None:
+        super().__init__(*args)
+        self.deleted_on: list[str] = []
+
+    def __delitem__(self, key: str) -> None:
+        self.deleted_on.append(threading.current_thread().name)
+        super().__delitem__(key)
+
+
+async def test_prune_updates_the_index_on_the_event_loop(hass: HomeAssistant) -> None:
+    """The files go on a worker thread, but the index changes on the event loop,
+    where async_convert_legacy iterates it."""
+    cache = AudioCache(hass, None, "aaaaaaaaaaaaaaa5")
+    _fresh_dir(cache._dir)
+    _write_clip(cache._dir, "fresh", age_days=1)
+    _write_clip(cache._dir, "stale", age_days=40)
+    cache._cached = _ThreadCheckedIndex({"fresh": "flac", "stale": "flac"})
+
+    await cache.async_prune(max_age_days=30, max_bytes=10_000)
+
+    assert dict(cache._cached) == {"fresh": "flac"}
+    assert cache._cached.deleted_on == [threading.current_thread().name]
+
+
 async def test_prune_trims_to_size_cap_oldest_first(hass: HomeAssistant) -> None:
     cache = AudioCache(hass, None, "aaaaaaaaaaaaaaa2")
     _fresh_dir(cache._dir)
@@ -166,21 +197,6 @@ async def test_index_prefers_aac_and_drops_leftovers(hass: HomeAssistant) -> Non
 # ---- fetching and encoding -------------------------------------------------- #
 
 _WAV = "https://s3.amazonaws.com/box/clip.flac?sig=x"
-
-
-class _Resp:
-    def __init__(self, status: int, body: bytes) -> None:
-        self.status = status
-        self._body = body
-
-    async def read(self) -> bytes:
-        return self._body
-
-    async def __aenter__(self) -> _Resp:
-        return self
-
-    async def __aexit__(self, *exc: object) -> None:
-        return None
 
 
 class _Session:
@@ -449,3 +465,37 @@ async def test_convert_legacy_skips_silent_clip(hass: HomeAssistant) -> None:
     await cache.async_convert_legacy(pause=0)
     assert runs == []
     assert (cache._dir / "aaaa.flac").exists()
+
+
+async def test_hung_ffmpeg_is_killed(hass: HomeAssistant, tmp_path: Path, monkeypatch) -> None:
+    """An ffmpeg that never finishes is killed after the timeout, and the
+    measure and encode steps carry on as if it had failed."""
+    pid_file = tmp_path / "pid"
+    hung = tmp_path / "ffmpeg"
+    hung.write_text(f"#!/bin/sh\necho $$ > {pid_file}\nexec sleep 30\n")
+    hung.chmod(0o755)
+    monkeypatch.setattr(audio_cache, "AUDIO_FFMPEG_TIMEOUT_S", 0.5)
+    cache = AudioCache(hass, None, SERIAL, ffmpeg_bin=str(hung))
+
+    started = time.monotonic()
+    assert await cache._measure_peak(tmp_path / "clip.flac") is None
+    assert await cache._run_ffmpeg("-i", "clip.flac", "out.m4a") is None
+    assert time.monotonic() - started < 5
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pid_file.read_text()), 0)  # gone, not left running
+
+
+async def test_missing_ffmpeg_at_run_time(hass: HomeAssistant, tmp_path: Path) -> None:
+    """ffmpeg removed after setup: measuring a clip reads as no level instead
+    of raising into the poll."""
+    cache = AudioCache(hass, None, SERIAL, ffmpeg_bin=str(tmp_path / "gone"))
+    assert await cache._measure_peak(tmp_path / "clip.flac") is None
+    assert await cache._run_ffmpeg("-version") is None
+
+
+async def test_oversized_clip_is_skipped(hass: HomeAssistant, monkeypatch) -> None:
+    monkeypatch.setattr(audio_cache, "MAX_CLIP_DOWNLOAD_BYTES", 4)
+    cache, runs, _ = _cache(hass, "aaaaaaaaaaaaaac6", ffmpeg="ffmpeg", peak=-40.0)
+    assert await cache.async_fetch("https://example.com/big.flac?sig=1") is None
+    assert not runs
+    assert not list(cache._dir.iterdir())
