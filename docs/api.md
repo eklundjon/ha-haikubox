@@ -152,7 +152,7 @@ Each species is downloaded once:
 
 1. For each detection, the coordinator calls `ImageCache.async_fetch(sp_code)`.
 2. If the code is already in the in-memory `_cached` set, the local URL comes back without a request.
-3. Otherwise the JPEG is downloaded, written to `/config/.haikubox_cache/<sp_code>.jpeg` with `aiofiles`, and added to `_cached`.
+3. Otherwise the JPEG is downloaded, written to a temporary file and moved into place as `/config/.haikubox_cache/<sp_code>.jpeg`, and added to `_cached`. The move means a crash mid-write can't leave a truncated photo to be served from then on; `_index` deletes a leftover temporary file at startup.
 4. `image_url` becomes `/haikubox/cache/<sp_code>.jpeg`. That path is served by the integration itself (registered in `async_setup`, after creating the folder), so it works offline and doesn't depend on HA's `/local`.
 
 If the download fails, `async_fetch` returns the S3 URL instead. The card can still show the photo, and the next poll tries to save it again. `url_for(sp_code)`, used by `_build_today_top` and `_build_baseline_top`, does the same thing without downloading.
@@ -183,7 +183,7 @@ The poll interval and recent window are in the options flow's **Advanced** secti
 | No completed day with detections, and a download failed | `UpdateFailed`; sensors unavailable until the next good poll. HA retries a new install's first refresh automatically. |
 | No completed day with detections yet (a box set up today) | Rarity ranks from today's counts until a day completes; before the first detection there's nothing to rank |
 | Image download returns non-200 | Card uses the S3 URL; the next poll tries to save it again |
-| Image download raises or times out | Same, and it's logged at DEBUG |
+| Image download raises or times out, or the photo can't be saved (a disk error) | Same, and it's logged at DEBUG |
 | `/haikubox/<serial>` fails after setup (the time zone lookup) | HA's time zone is used and the next poll asks again. A reply with no usable zone is asked again the next day. |
 | `/haikubox/<serial>` returns non-200 during setup | `invalid_serial` ("No shared Haikubox found"); no entry created |
 | `/haikubox/<serial>` can't be reached during setup (connection error, timeout, unreadable reply) | `cannot_connect` ("Could not reach the Haikubox API"); no entry created |

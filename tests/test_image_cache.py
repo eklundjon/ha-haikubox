@@ -84,3 +84,26 @@ async def test_fetch_uses_cache_second_time(hass: HomeAssistant) -> None:
     # second call must resolve from the in-memory cache without the session
     ic._session = None
     assert await ic.async_fetch("amerob") == f"{CACHE_URL_BASE}/amerob.jpeg"
+
+
+async def test_disk_error_falls_back_to_remote(hass: HomeAssistant) -> None:
+    """A photo that can't be written (here a read-only cache dir) falls back to
+    the remote URL instead of failing the poll, and leaves no file behind."""
+    ic = _fresh(hass, _Session(_Resp(200, b"jpegbytes")))
+    await ic.async_init()
+    ic._dir.chmod(0o500)
+    try:
+        assert await ic.async_fetch("cedwax") == f"{IMAGES_BASE}/cedwax.jpeg"
+    finally:
+        ic._dir.chmod(0o755)
+    assert "cedwax" not in ic._cached
+    assert not list(ic._dir.glob("cedwax.*"))
+
+
+async def test_init_drops_an_interrupted_write(hass: HomeAssistant) -> None:
+    """A temporary file left by a restart mid-write is removed, not indexed."""
+    ic = _fresh(hass, _Session())
+    (ic._dir / "amegfi.jpeg.tmp").write_bytes(b"half a ph")
+    await ic.async_init()
+    assert "amegfi" not in ic._cached
+    assert not (ic._dir / "amegfi.jpeg.tmp").exists()
