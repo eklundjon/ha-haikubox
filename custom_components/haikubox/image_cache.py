@@ -65,7 +65,7 @@ class ImageCache:
                 else:
                     _LOGGER.debug("No image for %s (HTTP %s)", sp_code, resp.status)
                     return url
-        except aiohttp.ClientError as err:
+        except (aiohttp.ClientError, TimeoutError) as err:
             _LOGGER.debug("Could not cache image for %s: %s", sp_code, err)
             return url
         return f"{CACHE_URL_BASE}/{sp_code}.jpeg"

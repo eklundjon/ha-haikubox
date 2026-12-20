@@ -94,7 +94,7 @@ custom_components/haikubox/
 
 [`coordinator.py`](../custom_components/haikubox/coordinator.py) runs each poll in order, holds the in-memory and saved state, and builds the data dict the sensors read. The pieces that don't need its state live in their own modules:
 
-- **`api.py`**: `HaikuboxApiClient` makes every request to api.haikubox.com (detections, daily counts, the box's time zone). `async_get_device_info` and `CannotConnect`, used by setup, are here too, so all network code is in one file. The coordinator's small `_fetch_*` and `_async_box_tz` methods call the client, which lets tests stub the network per coordinator.
+- **`api.py`**: `HaikuboxApiClient` makes every request to api.haikubox.com (detections, daily counts, the box's time zone) and raises only `HaikuboxApiError`, whatever went wrong. `async_get_device_info` and `CannotConnect`, used by setup, are here too, so all network code is in one file. The coordinator's small `_fetch_*` and `_async_box_tz` methods call the client, which lets tests stub the network per coordinator.
 - **`normalize.py`**: plain functions for parsing `dt`, the recent-window filter, merging detections by species, ranking and scoring, and building reference links. No coordinator or Home Assistant state.
 - **`statistics.py`**: the long-term statistics backfill (`async_import_history_statistics`). The recorder imports stay inside it so they only load when used.
 - **`image_cache.py`** and **`audio_cache.py`**: the photo cache and the optional clip cache.

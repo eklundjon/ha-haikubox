@@ -12,14 +12,12 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import aiohttp
 import pytest
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import UpdateFailed
-from multidict import CIMultiDict, CIMultiDictProxy
-from yarl import URL
 
+from custom_components.haikubox.api import HaikuboxApiClient, HaikuboxApiError
 from custom_components.haikubox.const import (
     CONF_NOTABLE_RARITY_WEIGHT,
     CONF_SERIAL,
@@ -158,7 +156,7 @@ async def _poll_with_detections_error(hass, err: Exception):
 
 @pytest.mark.usefixtures("exception_translations")
 async def test_detections_error_message_is_translated(hass: HomeAssistant) -> None:
-    err = await _poll_with_detections_error(hass, aiohttp.ClientError("boom"))
+    err = await _poll_with_detections_error(hass, HaikuboxApiError("boom"))
     assert err.translation_key == "cannot_connect"
     assert str(err) == "Error communicating with Haikubox API: boom"
 
@@ -169,7 +167,7 @@ async def test_no_baseline_fails_the_poll(hass: HomeAssistant) -> None:
     c = make_coordinator(hass)
 
     async def failing_daily_count(date_str):
-        raise aiohttp.ClientError("down")
+        raise HaikuboxApiError("down")
 
     async def fake_box_tz():
         return UTC
@@ -182,20 +180,15 @@ async def test_no_baseline_fails_the_poll(hass: HomeAssistant) -> None:
     assert str(excinfo.value).startswith("Rarity baseline not yet available: ")
 
 
-def _rate_limited(retry_after: str) -> aiohttp.ClientResponseError:
-    url = URL("https://api.haikubox.com/haikubox/TESTSERIAL/detections")
-    return aiohttp.ClientResponseError(
-        aiohttp.RequestInfo(url, "GET", CIMultiDictProxy(CIMultiDict()), url),
-        (),
-        status=429,
-        message="Too Many Requests",
-        headers={"Retry-After": retry_after},
+def _rate_limited(retry_after: float) -> HaikuboxApiError:
+    return HaikuboxApiError(
+        "HTTP 429: Too Many Requests", status=429, retry_after=retry_after
     )
 
 
 async def test_rate_limit_delays_next_refresh(hass: HomeAssistant) -> None:
     """A 429 asking for longer than the poll interval sets retry_after (2025.12+)."""
-    err = await _poll_with_detections_error(hass, _rate_limited("1800"))
+    err = await _poll_with_detections_error(hass, _rate_limited(1800.0))
     if _UPDATE_FAILED_TAKES_RETRY_AFTER:
         assert err.retry_after == 1800
     else:
@@ -204,12 +197,12 @@ async def test_rate_limit_delays_next_refresh(hass: HomeAssistant) -> None:
 
 async def test_short_retry_after_is_ignored(hass: HomeAssistant) -> None:
     """A Retry-After shorter than the poll interval would poll sooner, so it's dropped."""
-    err = await _poll_with_detections_error(hass, _rate_limited("30"))
+    err = await _poll_with_detections_error(hass, _rate_limited(30.0))
     assert getattr(err, "retry_after", None) is None
 
 
 async def test_transport_error_has_no_retry_after(hass: HomeAssistant) -> None:
-    err = await _poll_with_detections_error(hass, aiohttp.ClientConnectionError("down"))
+    err = await _poll_with_detections_error(hass, HaikuboxApiError("transport error: down"))
     assert getattr(err, "retry_after", None) is None
 
 
@@ -247,7 +240,7 @@ async def test_daily_count_error_returns_none_instead_of_zero(
 
     async def failing_today(date_str):
         if date_str == _TODAY.isoformat():
-            raise aiohttp.ClientConnectionError("transient blip")
+            raise HaikuboxApiError("transport error: transient blip")
         return c._daily_counts.get(date_str, {})
 
     async def fake_box_tz():
@@ -396,3 +389,61 @@ async def test_new_detection_is_head_of_new_detections(hass: HomeAssistant) -> N
     assert data["new_detections"]
     assert data["new_detection"] == data["new_detections"][0]
     assert data["new_detection"]["ebird_url"]
+
+
+class _JsonResp:
+    def __init__(self, payload) -> None:
+        self.status = 200
+        self._payload = payload
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    def raise_for_status(self) -> None:
+        return None
+
+    async def json(self, content_type=None):
+        return self._payload
+
+
+class _RoutedSession:
+    def __init__(self, answer) -> None:
+        self._answer = answer
+
+    def get(self, url, params=None):
+        return self._answer(url, params or {})
+
+
+@pytest.mark.parametrize("failing_day", [0, 1], ids=["today", "backfill"])
+async def test_timeout_in_a_side_fetch_doesnt_fail_the_poll(
+    hass: HomeAssistant, failing_day: int
+) -> None:
+    """A timeout fetching today's counts, or a day of history, costs only that
+    step, through the real API client. A bare TimeoutError used to get past
+    every ClientError handler and fail the whole poll."""
+    c = make_coordinator(hass, options={CONF_NOTABLE_RARITY_WEIGHT: 100})
+    _seed_history(c)
+    timeout_day = (_TODAY - timedelta(days=failing_day)).isoformat()
+    c._daily_counts.pop(timeout_day, None)
+
+    def answer(url, params):
+        if url.endswith("/detections"):
+            return _JsonResp(_DETECTIONS)
+        if params["date"] == timeout_day:
+            raise TimeoutError
+        assert params["date"] == _TODAY.isoformat()
+        return _JsonResp([{"bird": sp, "count": n} for sp, n in _TODAY_COUNTS.items()])
+
+    c._api = HaikuboxApiClient(_RoutedSession(answer), c.serial)
+    c._api._box_tz = UTC
+    data = await c._async_update_data()
+
+    if failing_day == 0:
+        assert data["today_total"] is None
+    else:
+        assert data["today_total"] == sum(_TODAY_COUNTS.values())
+        assert timeout_day not in c._daily_counts  # asked again next poll
+    assert data["rarest_species"][0]["species"] == "Barred Owl"

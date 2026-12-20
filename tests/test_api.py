@@ -10,16 +10,21 @@ import aiohttp
 import pytest
 
 from custom_components.haikubox import api
-from custom_components.haikubox.api import CannotConnect, HaikuboxApiClient
+from custom_components.haikubox.api import (
+    CannotConnect,
+    HaikuboxApiClient,
+    HaikuboxApiError,
+)
 
 SERIAL = "100000003d7c9f2b"
 
 
 class _Resp:
-    def __init__(self, status=200, payload=None, json_exc=None):
+    def __init__(self, status=200, payload=None, json_exc=None, headers=None):
         self.status = status
         self._payload = payload
         self._json_exc = json_exc
+        self._headers = headers or {}
 
     async def __aenter__(self):
         return self
@@ -29,7 +34,9 @@ class _Resp:
 
     def raise_for_status(self):
         if self.status >= 400:
-            raise aiohttp.ClientResponseError(None, (), status=self.status)
+            raise aiohttp.ClientResponseError(
+                None, (), status=self.status, message="Error", headers=self._headers
+            )
 
     async def json(self, content_type=None):
         if self._json_exc is not None:
@@ -38,11 +45,15 @@ class _Resp:
 
 
 class _Session:
+    """Answers every request with `resp`, or raises `exc`; records the calls."""
+
     def __init__(self, resp: _Resp | None = None, exc: Exception | None = None):
         self._resp = resp
         self._exc = exc
+        self.calls: list[tuple[str, dict | None]] = []
 
     def get(self, url, params=None):
+        self.calls.append((url, params))
         if self._exc is not None:
             raise self._exc
         return self._resp
@@ -74,8 +85,11 @@ async def test_daily_count_non_list_is_empty_dict() -> None:
     assert await c.fetch_daily_count("2026-06-01") == {}
 
 
-async def test_daily_count_bad_json_is_empty_dict() -> None:
-    assert await _client(_Resp(json_exc=ValueError("x"))).fetch_daily_count("d") == {}
+async def test_daily_count_bad_json_raises() -> None:
+    """An unparseable body is a failure, asked again next poll, not a day
+    stored as empty."""
+    with pytest.raises(HaikuboxApiError, match="invalid JSON"):
+        await _client(_Resp(json_exc=ValueError("x"))).fetch_daily_count("d")
 
 
 async def test_daily_count_skips_entries_without_bird() -> None:
@@ -84,8 +98,10 @@ async def test_daily_count_skips_entries_without_bird() -> None:
 
 
 async def test_daily_count_raises_on_5xx() -> None:
-    with pytest.raises(aiohttp.ClientResponseError):
+    with pytest.raises(HaikuboxApiError) as excinfo:
         await _client(_Resp(status=503)).fetch_daily_count("2026-06-01")
+    assert excinfo.value.status == 503
+    assert excinfo.value.retry_after is None
 
 
 # ---- fetch_detections ------------------------------------------------------ #
@@ -94,6 +110,33 @@ async def test_daily_count_raises_on_5xx() -> None:
 async def test_fetch_detections_returns_payload() -> None:
     payload = {"detections": [{"cn": "Robin", "spCode": "amerob"}]}
     assert await _client(_Resp(payload=payload)).fetch_detections(24) == payload
+
+
+@pytest.mark.parametrize(
+    ("client", "match"),
+    [
+        (lambda: _client(exc=TimeoutError()), "timed out"),
+        (lambda: _client(exc=aiohttp.ClientConnectionError("down")), "transport error"),
+        (lambda: _client(_Resp(json_exc=ValueError("x"))), "invalid JSON"),
+        (lambda: _client(_Resp(payload=None)), "unexpected response"),
+        (lambda: _client(_Resp(payload=[1, 2])), "unexpected response"),
+    ],
+    ids=["timeout", "connection", "bad-json", "empty", "list"],
+)
+async def test_fetch_detections_failures_raise_api_error(client, match) -> None:
+    """Every failure is a HaikuboxApiError, the one error the coordinator
+    catches. A timeout used to get past its ClientError handlers."""
+    with pytest.raises(HaikuboxApiError, match=match) as excinfo:
+        await client().fetch_detections(24)
+    assert excinfo.value.status is None
+
+
+async def test_rate_limit_carries_retry_after() -> None:
+    c = _client(_Resp(status=429, headers={"Retry-After": "1800"}))
+    with pytest.raises(HaikuboxApiError) as excinfo:
+        await c.fetch_detections(24)
+    assert excinfo.value.status == 429
+    assert excinfo.value.retry_after == 1800.0
 
 
 # ---- async_box_tz ---------------------------------------------------------- #
@@ -113,8 +156,27 @@ async def test_box_tz_resolves_from_api() -> None:
     assert c.box_tz is tz  # cached
 
 
-async def test_box_tz_none_on_error() -> None:
-    assert await _client(exc=aiohttp.ClientError("boom")).async_box_tz() is None
+@pytest.mark.parametrize("exc", [aiohttp.ClientError("boom"), TimeoutError()])
+async def test_box_tz_failed_request_retried_next_call(exc) -> None:
+    c = _client(exc=exc)
+    assert await c.async_box_tz() is None
+    assert await c.async_box_tz() is None
+    assert len(c._session.calls) == 2
+
+
+@pytest.mark.parametrize("payload", [{}, {"tz": ""}, {"tz": "Mars/Olympus_Mons"}, None])
+async def test_box_tz_without_usable_zone_asked_once_a_day(payload) -> None:
+    """A reply without a zone Home Assistant knows isn't asked again until the
+    next day, instead of on every poll."""
+    c = _client(_Resp(payload=payload))
+    assert await c.async_box_tz() is None
+    assert await c.async_box_tz() is None
+    assert len(c._session.calls) == 1
+
+    tomorrow = datetime.now(UTC) + timedelta(days=1)
+    with patch.object(api.dt_util, "now", lambda: tomorrow):
+        assert await c.async_box_tz() is None
+    assert len(c._session.calls) == 2
 
 
 # ---- async_get_device_info (config-flow probe) ----------------------------- #
@@ -137,13 +199,26 @@ async def test_device_info_rejected_returns_none() -> None:
         assert await api.async_get_device_info(None, SERIAL) is None
 
 
-async def test_device_info_network_error_raises() -> None:
-    with patch.object(
-        api, "async_get_clientsession",
-        lambda hass: _Session(exc=aiohttp.ClientError("boom")),
-    ):
+@pytest.mark.parametrize(
+    "session",
+    [
+        lambda: _Session(exc=aiohttp.ClientError("boom")),
+        lambda: _Session(exc=TimeoutError()),
+        lambda: _Session(_Resp(json_exc=ValueError("x"))),
+    ],
+    ids=["connection", "timeout", "bad-json"],
+)
+async def test_device_info_request_failure_raises_cannot_connect(session) -> None:
+    with patch.object(api, "async_get_clientsession", lambda hass: session()):
         with pytest.raises(CannotConnect):
             await api.async_get_device_info(None, SERIAL)
+
+
+async def test_device_info_non_object_is_rejected() -> None:
+    with patch.object(
+        api, "async_get_clientsession", lambda hass: _Session(_Resp(payload=[]))
+    ):
+        assert await api.async_get_device_info(None, SERIAL) is None
 
 
 def _response_error(retry_after: str | None) -> aiohttp.ClientResponseError:
