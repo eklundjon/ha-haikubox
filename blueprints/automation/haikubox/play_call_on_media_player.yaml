@@ -44,6 +44,11 @@ blueprint:
           filter:
             domain: media_player
 
+# play_media returns as soon as playback starts, so a queued run would cut
+# the clip off. Let the first clip finish and drop overlapping events quietly.
+mode: single
+max_exceeded: silent
+
 triggers:
   - trigger: device
     domain: haikubox

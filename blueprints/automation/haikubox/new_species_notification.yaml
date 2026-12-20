@@ -41,6 +41,9 @@ blueprint:
         here, including this one).
       default: "First-ever detection of {{ species }} at {{ device_name }}: {{ kind }} species #{{ lifetime_species_count }} on this box!"
 
+# Several events can fire in one poll; queue the runs so none is dropped.
+mode: queued
+
 triggers:
   - trigger: device
     domain: haikubox
