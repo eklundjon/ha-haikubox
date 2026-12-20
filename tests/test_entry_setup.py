@@ -14,6 +14,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 
 import custom_components.haikubox as integration
+from custom_components.haikubox.api import HaikuboxApiClient
 from custom_components.haikubox.const import (
     CONF_BAT_SUPPORT,
     CONF_DEVICE_NAME,
@@ -65,12 +66,10 @@ def _patched_poll():
         # static path (needs the frontend wheel); not what we're exercising.
         patch("custom_components.haikubox.async_setup", return_value=True),
         patch.object(
-            HaikuboxCoordinator, "_fetch_detections", AsyncMock(return_value=_DETECTIONS)
+            HaikuboxApiClient, "fetch_detections", AsyncMock(return_value=_DETECTIONS)
         ),
-        patch.object(HaikuboxCoordinator, "_fetch_daily_count", _fake_daily_count),
-        patch.object(
-            HaikuboxCoordinator, "_async_box_tz", AsyncMock(return_value=UTC)
-        ),
+        patch.object(HaikuboxApiClient, "fetch_daily_count", _fake_daily_count),
+        patch.object(HaikuboxApiClient, "async_box_tz", AsyncMock(return_value=UTC)),
         # The image cache otherwise downloads species photos from S3.
         patch.object(
             ImageCache,

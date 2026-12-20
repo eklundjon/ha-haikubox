@@ -74,7 +74,7 @@ After setup the name is stored in `entry.data[CONF_DEVICE_NAME]`, and this endpo
 
 ## `GET /haikubox/<serial>/detections?hours=24`: detections
 
-**Code:** `HaikuboxApiClient.fetch_detections` in [`api.py`](../custom_components/haikubox/api.py), called through the coordinator's `_fetch_detections`.
+**Code:** `HaikuboxApiClient.fetch_detections` in [`api.py`](../custom_components/haikubox/api.py), called once per poll by the coordinator's `_async_update_data`.
 
 `hours` can be 1 to 24. The integration always asks for 24, once per poll. Everything else comes from that one response by filtering on each item's `dt`: the 1-hour `recent_detections`, the `last_detection` event list and new-species tracking.
 
@@ -128,7 +128,7 @@ A clip download that runs past `MAX_CLIP_DOWNLOAD_BYTES` (32 MiB) is dropped; th
 
 ## `GET /haikubox/<serial>/daily-count?date=<YYYY-MM-DD>`: daily counts
 
-**Code:** `HaikuboxApiClient.fetch_daily_count` in [`api.py`](../custom_components/haikubox/api.py), called through `_fetch_daily_count` and driven by `_ensure_daily_counts`.
+**Code:** `HaikuboxApiClient.fetch_daily_count` in [`api.py`](../custom_components/haikubox/api.py), called for today by `_async_update_data` and for past days by `_ensure_daily_counts`.
 
 Returns one calendar day's count per species as `[{bird, count}]`. A day with no detections returns `404` ("No detections for this date."), not an empty list: before the box existed, a day it was offline, and today before the first detection all look the same. The useful part is that it accepts any past `date`, so the integration can build its own rolling 12-month rarity baseline. The alternative, `/yearly-count`, covers the calendar year: it resets every January 1st, and rarity drifts as the year goes on.
 
