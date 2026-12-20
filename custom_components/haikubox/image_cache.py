@@ -7,7 +7,8 @@ from pathlib import Path
 import aiohttp
 from homeassistant.core import HomeAssistant
 
-from .const import CACHE_DIR_NAME, CACHE_URL_BASE, IMAGES_BASE
+from .const import CACHE_DIR_NAME, CACHE_URL_BASE, IMAGES_BASE, MAX_IMAGE_DOWNLOAD_BYTES
+from .download import DownloadTooLarge, read_capped
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -63,9 +64,9 @@ class ImageCache:
                 if resp.status != 200:
                     _LOGGER.debug("No image for %s (HTTP %s)", sp_code, resp.status)
                     return url
-                data = await resp.read()
+                data = await read_capped(resp, MAX_IMAGE_DOWNLOAD_BYTES)
             await self._hass.async_add_executor_job(self._write, local_path, data)
-        except (aiohttp.ClientError, OSError) as err:  # OSError covers TimeoutError
+        except (aiohttp.ClientError, OSError, DownloadTooLarge) as err:  # OSError covers TimeoutError
             _LOGGER.debug("Could not cache image for %s: %s", sp_code, err)
             return url
         self._cached.add(sp_code)

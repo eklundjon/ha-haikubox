@@ -19,6 +19,8 @@ from custom_components.haikubox import audio_cache
 from custom_components.haikubox.audio_cache import AudioCache
 from custom_components.haikubox.const import CACHE_URL_BASE
 
+from .http_fakes import FakeResponse as _Resp
+
 SERIAL = "100000003d7c9f2b"
 _MARKER = "ffmpeg is unavailable"
 
@@ -195,21 +197,6 @@ async def test_index_prefers_aac_and_drops_leftovers(hass: HomeAssistant) -> Non
 # ---- fetching and encoding -------------------------------------------------- #
 
 _WAV = "https://s3.amazonaws.com/box/clip.flac?sig=x"
-
-
-class _Resp:
-    def __init__(self, status: int, body: bytes) -> None:
-        self.status = status
-        self._body = body
-
-    async def read(self) -> bytes:
-        return self._body
-
-    async def __aenter__(self) -> _Resp:
-        return self
-
-    async def __aexit__(self, *exc: object) -> None:
-        return None
 
 
 class _Session:
@@ -504,3 +491,11 @@ async def test_missing_ffmpeg_at_run_time(hass: HomeAssistant, tmp_path: Path) -
     cache = AudioCache(hass, None, SERIAL, ffmpeg_bin=str(tmp_path / "gone"))
     assert await cache._measure_peak(tmp_path / "clip.flac") is None
     assert await cache._run_ffmpeg("-version") is None
+
+
+async def test_oversized_clip_is_skipped(hass: HomeAssistant, monkeypatch) -> None:
+    monkeypatch.setattr(audio_cache, "MAX_CLIP_DOWNLOAD_BYTES", 4)
+    cache, runs, _ = _cache(hass, "aaaaaaaaaaaaaac6", ffmpeg="ffmpeg", peak=-40.0)
+    assert await cache.async_fetch("https://example.com/big.flac?sig=1") is None
+    assert not runs
+    assert not list(cache._dir.iterdir())

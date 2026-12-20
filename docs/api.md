@@ -124,7 +124,7 @@ Each item's `wav` is a presigned URL to a FLAC recording, good for about an hour
 
 `clip_ref` in [`normalize.py`](../custom_components/haikubox/normalize.py) appends a positive `offset` to the URL as a media fragment (`…flac?…#t=14`), so it travels with `wav` through the coordinator without a second field. [`audio_cache.py`](../custom_components/haikubox/audio_cache.py) splits it off before downloading, then has ffmpeg measure the peak and encode only that window plus a second either side (`AUDIO_TRIM_PAD_S`). The cache key is the object path plus the offset, so two detections in one file get a clip each. With offset 0 the key is the path alone, the same as before trimming existed. Without ffmpeg the whole file is kept, untrimmed.
 
-An ffmpeg run that goes past `AUDIO_FFMPEG_TIMEOUT_S` (30 s) is killed, as it should take well under a second. A measurement that fails or times out counts as no level, and a failed encode keeps the raw FLAC, so a stuck ffmpeg costs one clip's normalization, not the poll.
+A clip download that runs past `MAX_CLIP_DOWNLOAD_BYTES` (32 MiB) is dropped; the largest real clips are about 1 MB. An ffmpeg run that goes past `AUDIO_FFMPEG_TIMEOUT_S` (30 s) is killed, as it should take well under a second. A measurement that fails or times out counts as no level, and a failed encode keeps the raw FLAC, so a stuck ffmpeg costs one clip's normalization, not the poll.
 
 ## `GET /haikubox/<serial>/daily-count?date=<YYYY-MM-DD>`: daily counts
 
@@ -183,7 +183,7 @@ The poll interval and recent window are in the options flow's **Advanced** secti
 | No completed day with detections, and a download failed | `UpdateFailed`; sensors unavailable until the next good poll. HA retries a new install's first refresh automatically. |
 | No completed day with detections yet (a box set up today) | Rarity ranks from today's counts until a day completes; before the first detection there's nothing to rank |
 | Image download returns non-200 | Card uses the S3 URL; the next poll tries to save it again |
-| Image download raises or times out, or the photo can't be saved (a disk error) | Same, and it's logged at DEBUG |
+| Image download raises or times out, runs past `MAX_IMAGE_DOWNLOAD_BYTES` (10 MiB), or the photo can't be saved (a disk error) | Same, and it's logged at DEBUG |
 | `/haikubox/<serial>` fails after setup (the time zone lookup) | HA's time zone is used and the next poll asks again. A reply with no usable zone is asked again the next day. |
 | `/haikubox/<serial>` returns non-200 during setup | `invalid_serial` ("No shared Haikubox found"); no entry created |
 | `/haikubox/<serial>` can't be reached during setup (connection error, timeout, unreadable reply) | `cannot_connect` ("Could not reach the Haikubox API"); no entry created |

@@ -22,7 +22,9 @@ from .const import (
     CACHE_DIR_NAME,
     CACHE_URL_BASE,
     DEFAULT_AUDIO_NORM_TARGET,
+    MAX_CLIP_DOWNLOAD_BYTES,
 )
+from .download import DownloadTooLarge, read_capped
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -204,10 +206,10 @@ class AudioCache:
                 if resp.status != 200:
                     _LOGGER.debug("Audio clip fetch HTTP %s", resp.status)
                     return None
-                data = await resp.read()
+                data = await read_capped(resp, MAX_CLIP_DOWNLOAD_BYTES)
             async with aiofiles.open(src, "wb") as f:
                 await f.write(data)
-        except (aiohttp.ClientError, OSError) as err:  # OSError covers TimeoutError
+        except (aiohttp.ClientError, OSError, DownloadTooLarge) as err:  # OSError covers TimeoutError
             _LOGGER.debug("Could not cache audio clip: %s", err)
             return None
         ext = "flac"
