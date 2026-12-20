@@ -85,6 +85,7 @@ from .normalize import (
     _first_seen_per_species,
     _latest_wav_by_species,
     _ml_url,
+    _moment,
     _normalise_detections,
     _parse_dt,
     _ranked,
@@ -548,7 +549,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._sci_names[sp] = d["scientific_name"]
                 sci_names_dirty = True
             ts = d.get("last_seen")
-            if ts and ts > self._last_seen.get(sp, ""):
+            if ts and _moment(ts) > _moment(self._last_seen.get(sp)):
                 self._last_seen[sp] = ts
                 last_seen_dirty = True
 
@@ -603,7 +604,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self._sci_names[sp] = d["scientific_name"]
                     sci_names_dirty = True
                 ts = d.get("last_seen")
-                if ts and ts > self._last_seen.get(sp, ""):
+                if ts and _moment(ts) > _moment(self._last_seen.get(sp)):
                     self._last_seen[sp] = ts
                     last_seen_dirty = True
                 # Prefer the actual earliest dt; fall back to last_seen
@@ -634,7 +635,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._sci_names[sp] = d["scientific_name"]
                 sci_names_dirty = True
             ts = d.get("last_seen")
-            if ts and ts > self._last_seen.get(sp, ""):
+            if ts and _moment(ts) > _moment(self._last_seen.get(sp)):
                 self._last_seen[sp] = ts
                 last_seen_dirty = True
             if fresh_install and sp not in self._seen_species:
@@ -1052,7 +1053,13 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ]
         # Oldest first, by the newest sampled detection (close to the first one
         # for a species just heard); species with no sample last.
-        new.sort(key=lambda sp: ((by_species.get(sp) or {}).get("last_seen") or "~", sp))
+        no_sample = datetime.max.replace(tzinfo=UTC)
+        new.sort(
+            key=lambda sp: (
+                _parse_dt((by_species.get(sp) or {}).get("last_seen")) or no_sample,
+                sp,
+            )
+        )
 
         for sp in new:
             self._seen_today.add(sp)
@@ -1294,7 +1301,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # newest-first, capped — a corrupt/hand-edited store can't crash us.
         if isinstance(events, list):
             self._event_buffer = [e for e in events if isinstance(e, dict) and e.get("last_seen")]
-            self._event_buffer.sort(key=lambda e: e.get("last_seen") or "", reverse=True)
+            self._event_buffer.sort(key=lambda e: _moment(e.get("last_seen")), reverse=True)
             del self._event_buffer[LAST_DETECTION_EVENT_LIMIT:]
 
         if isinstance(by_class, dict):
@@ -1601,7 +1608,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 existing.add(key)
                 added = True
         if added:
-            self._event_buffer.sort(key=lambda e: e.get("last_seen") or "", reverse=True)
+            self._event_buffer.sort(key=lambda e: _moment(e.get("last_seen")), reverse=True)
             del self._event_buffer[LAST_DETECTION_EVENT_LIMIT:]
         return added
 
@@ -1789,7 +1796,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # listed here.
         sorted_items = sorted(
             ((sp, fs) for sp, fs in self._seen_species.items() if not self._is_bat(sp)),
-            key=lambda kv: kv[1] or "",
+            key=lambda kv: _moment(kv[1]),
             reverse=True,
         )[:NEW_SPECIES_HISTORY_LIMIT]
         denom = max(self._baseline_species_count, 1)
@@ -1837,7 +1844,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "rarity_score": round(rank / denom, 4),
                 "yearly_rank": rank,
             })
-        result.sort(key=lambda x: x.get("last_seen") or "", reverse=True)
+        result.sort(key=lambda x: _moment(x.get("last_seen")), reverse=True)
         return result
 
     # ------------------------------------------------------------------
