@@ -111,9 +111,10 @@ Saved data is loaded and the caches are warmed once, in `_async_setup`. That's t
 
 ```mermaid
 flowchart TD
-    Start([poll fires every 10 min]) --> EnsureDaily
+    Start([poll fires every 10 min]) --> FetchToday[GET /daily-count?date=today<br/>today's counts so far]
+    FetchToday --> EnsureDaily
 
-    EnsureDaily[_ensure_daily_counts<br/>new completed day + backfill chunk<br/>via /daily-count?date] --> Rebuild[_rebuild_baseline<br/>aggregate trailing 365d<br/>→ rank lookup]
+    EnsureDaily[_ensure_daily_counts<br/>new completed day + backfill chunk<br/>via /daily-count?date] --> Rebuild[_rebuild_baseline<br/>aggregate trailing 365d<br/>→ rank lookup;<br/>no day with data yet: today's counts]
     Rebuild --> FetchDetections
 
     FetchDetections[GET /detections?hours=24] --> Split[split_detections<br/>birds → the steps below<br/>bats → bat records and events]
