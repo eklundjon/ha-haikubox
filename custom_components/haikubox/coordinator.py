@@ -69,6 +69,7 @@ from .const import (
     RARITY_WINDOW_DAYS,
     RECENT_WINDOW_HOURS,
     TRIGGER_BAT_ACTIVITY,
+    TRIGGER_FIRST_OF_DAY,
     TRIGGER_NEW_SPECIES,
     TRIGGER_UNUSUAL_VISITOR,
     TRIGGER_WATCHED_SPECIES,
@@ -158,6 +159,7 @@ _STORE_SUFFIXES = (
     "daily_counts",
     "recent_events",
     "last_by_class",
+    "seen_today",
 )
 _LEGACY_STORE_SUFFIXES = ("yearly", "seven_day", "sticky")
 
@@ -299,6 +301,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self._events_store     = Store(hass, _STORE_VERSION, f"{DOMAIN}.{serial}.recent_events")
         self._by_class_store   = Store(hass, _STORE_VERSION, f"{DOMAIN}.{serial}.last_by_class")
+        self._seen_today_store = Store(hass, _STORE_VERSION, f"{DOMAIN}.{serial}.seen_today")
 
         # In-memory store state
         self._seen_species: dict[str, str] = {}          # species → first_seen ISO
@@ -318,6 +321,19 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # until the first poll of the session establishes the baseline; that
         # first poll fires no unusual_visitor events (avoids a restart flood).
         self._prev_recent_species: set[str] | None = None
+
+        # first_of_day: the species already announced on the box's current
+        # local day, and that day's date (ISO). Persisted, so a restart mid-day
+        # doesn't announce them again. `_first_of_day_primed` is False until
+        # the first evaluation of a session: a fresh install, or a restart onto
+        # a new day, records what's already been heard without announcing it.
+        # `_first_of_day_tz` is the box timezone at the last evaluation (None
+        # while it falls back to HA's), so a late-resolving zone that moves the
+        # date isn't mistaken for midnight.
+        self._seen_today: set[str] = set()
+        self._seen_today_date: str | None = None
+        self._first_of_day_primed: bool = False
+        self._first_of_day_tz: tzinfo | None = None
 
         # Species photo cache (downloads once, served via our static path)
         self._images = ImageCache(hass, self._session)
@@ -367,7 +383,8 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # UTC midnight. The box's tz comes from the API (it may differ from the
         # HA host's); until it resolves, dt_util.now() falls back to HA's tz.
         # (Supersedes the earlier UTC anchoring from issue #16.)
-        today = dt_util.now(await self._async_box_tz()).date()
+        box_tz = await self._async_box_tz()
+        today = dt_util.now(box_tz).date()
 
         # Today's TRUE per-species counts. The /detections feed is only a
         # ≤5-per-species recency sample, so daily *volume* and diversity must
@@ -748,6 +765,17 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         today_species, today_bats = split_counts(today_all, self._is_bat)
         today_total = sum(today_species.values()) if today_ok else None
 
+        # first_of_day comes from today's true counts, which are complete and
+        # keyed to the box's local day. Skipped when they couldn't be fetched,
+        # so a blip neither announces nor forgets anything.
+        if today_ok:
+            await self._async_fire_first_of_day(
+                {**today_species, **(today_bats if self._bat_support else {})},
+                daily_count + bat_24h,
+                today,
+                box_tz,
+            )
+
         # Activity-vs-typical and new-species-momentum figures (store-only).
         metrics = self._compute_window_metrics(today)
         typical_daily = metrics["typical_daily"]
@@ -951,6 +979,96 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 quiet_minutes=int(quiet.total_seconds() // 60),
             )
 
+    async def _async_fire_first_of_day(
+        self,
+        today_counts: dict[str, int],
+        records: list[dict[str, Any]],
+        today: date,
+        box_tz: tzinfo | None,
+    ) -> None:
+        """Fire first_of_day for each species heard for the first time today.
+
+        `today_counts` is today's per-species counts from /daily-count (birds,
+        plus bats with bat support on), so its keys are exactly the species the
+        box has heard on its local day. `records` are this poll's per-species
+        24 h records from /detections, used for the payload when the species
+        has one. The set of species already announced resets when the box-local
+        date changes. The first evaluation of a session is quiet when it has to
+        start a new set (a fresh install, or a restart onto a new day), so setup
+        never announces a burst of species heard hours ago; a restart later the
+        same day restores the saved set and carries on. If the box timezone
+        resolves after the first evaluation and that moves the date, the new
+        day is recorded quietly too, rather than mistaken for midnight.
+        """
+        local_today = today.isoformat()
+        zone_changed = self._first_of_day_primed and box_tz != self._first_of_day_tz
+        self._first_of_day_tz = box_tz
+        changed = False
+        quiet = False
+        if self._seen_today_date != local_today:
+            quiet = zone_changed or not self._first_of_day_primed
+            self._seen_today = set()
+            self._seen_today_date = local_today
+            changed = True
+        self._first_of_day_primed = True
+
+        by_species = {r["species"]: r for r in records if r.get("species")}
+        new = [
+            sp for sp, n in today_counts.items()
+            if sp and isinstance(n, int) and n > 0 and sp not in self._seen_today
+        ]
+        # Oldest first, by the newest sampled detection (close to the first one
+        # for a species just heard); species with no sample last.
+        new.sort(key=lambda sp: ((by_species.get(sp) or {}).get("last_seen") or "~", sp))
+
+        for sp in new:
+            self._seen_today.add(sp)
+            changed = True
+            if quiet:
+                continue
+            record = self._first_of_day_record(sp, by_species.get(sp), today_counts[sp])
+            # Fetch the call clip first, so the event's audio_url finds it (the
+            # headline audio step above only covers this poll's recent species).
+            wav = self._latest_wav_by_species.get(record["sp_code"])
+            if (
+                wav and self._audio_enabled and self._audio
+                and record["classification"] != BAT
+            ):
+                await self._audio.async_fetch(wav)
+            self._fire_event(TRIGGER_FIRST_OF_DAY, record, local_date=local_today)
+
+        if changed:
+            await self._seen_today_store.async_save(
+                {"date": self._seen_today_date, "species": sorted(self._seen_today)}
+            )
+
+    def _first_of_day_record(
+        self, species: str, sampled: dict[str, Any] | None, count: int
+    ) -> dict[str, Any]:
+        """The first_of_day payload record: the species' 24 h record when the
+        /detections sample has one, else built from the lookups (as for
+        daily_top_species), with today's true count. Rarity is for birds only."""
+        rec = dict(sampled or {})
+        sp_code = rec.get("sp_code") or self._sp_code_for(species)
+        bat = is_bat_code(sp_code) or self._is_bat(species)
+        rec.update(
+            species=species,
+            sp_code=sp_code,
+            scientific_name=rec.get("scientific_name") or self._sci_name_for(species),
+            image_url=self._images.url_for(sp_code),
+            last_seen=rec.get("last_seen") or self._last_seen.get(species),
+            count=count,
+            classification=BAT if bat else BIRD,
+        )
+        if bat:
+            rec["rarity_score"] = None
+            rec["yearly_rank"] = None
+        elif "rarity_score" not in rec:
+            rank = self._baseline_ranks.get(species, self._baseline_species_count)
+            rec["rarity_score"] = round(rank / max(self._baseline_species_count, 1), 4)
+            rec["yearly_rank"] = rank
+        return rec
+
     def _update_last_by_class(self, events: list[dict[str, Any]]) -> bool:
         """Keep the newest bird and newest bat event, given candidates tagged
         with their classification. Returns whether either changed (→ persist)."""
@@ -1116,6 +1234,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         daily     = await self._daily_store.async_load()
         events    = await self._events_store.async_load()
         by_class  = await self._by_class_store.async_load()
+        seen_today = await self._seen_today_store.async_load()
 
         self._seen_species   = seen      if isinstance(seen, dict)      else {}
         self._sp_codes       = sp_codes  if isinstance(sp_codes, dict)  else {}
@@ -1150,6 +1269,16 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 rec = by_class.get(cls)
                 if isinstance(rec, dict) and rec.get("last_seen"):
                     self._last_by_class[cls] = rec
+
+        # first_of_day's species already announced today; a malformed file is
+        # ignored (the next evaluation starts a new set, quietly).
+        if (
+            isinstance(seen_today, dict)
+            and isinstance(seen_today.get("date"), str)
+            and isinstance(seen_today.get("species"), list)
+        ):
+            self._seen_today_date = seen_today["date"]
+            self._seen_today = {sp for sp in seen_today["species"] if isinstance(sp, str)}
 
         # Telling bats from birds in the stored history needs the bundled bat
         # list, so load it (off the event loop) before the bird-only view and

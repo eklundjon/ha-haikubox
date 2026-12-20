@@ -94,7 +94,13 @@ TRIGGER_NEW_SPECIES = "new_species"          # first time ever on this box
 TRIGGER_UNUSUAL_VISITOR = "unusual_visitor"  # known species back after a long absence
 TRIGGER_WATCHED_SPECIES = "watched_species"  # a user-chosen species was detected
 TRIGGER_BAT_ACTIVITY = "bat_activity"        # bats heard again after a quiet spell
-TRIGGER_TYPES = (TRIGGER_NEW_SPECIES, TRIGGER_UNUSUAL_VISITOR, TRIGGER_WATCHED_SPECIES)
+TRIGGER_FIRST_OF_DAY = "first_of_day"        # a species' first detection of the box-local day
+TRIGGER_TYPES = (
+    TRIGGER_NEW_SPECIES,
+    TRIGGER_UNUSUAL_VISITOR,
+    TRIGGER_WATCHED_SPECIES,
+    TRIGGER_FIRST_OF_DAY,
+)
 # Offered only on boxes with bat support turned on.
 BAT_TRIGGER_TYPES = (TRIGGER_BAT_ACTIVITY,)
 
