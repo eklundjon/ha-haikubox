@@ -219,6 +219,23 @@ def _ffmpeg_binary(hass: HomeAssistant) -> str | None:
         return which("ffmpeg")
 
 
+def _local_day(first_seen: str, tz: tzinfo | None) -> str | None:
+    """The box-local date of a first-seen value, as YYYY-MM-DD.
+
+    The log holds two kinds of value: box-local dates, from the history, and
+    UTC timestamps, from a live detection. A timestamp's own date is a day
+    ahead of the box's every evening west of UTC, so convert it. `tz` None
+    means the box's zone isn't known yet; use Home Assistant's, as the poll's
+    `today` does.
+    """
+    if len(first_seen) == 10:
+        return first_seen
+    moment = _parse_dt(first_seen)
+    if moment is None:
+        return None
+    local = moment.astimezone(tz) if tz else dt_util.as_local(moment)
+    return local.date().isoformat()
+
 class _BirdDaysCache(NamedTuple):
     """`_bird_days` as last computed, with the inputs it was computed from."""
 
@@ -543,7 +560,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # _daily_counts every poll is wasted work once the store is stable.
         if daily_changed or not self._reconciled_once:
             live = {d["species"] for d in detections + bat_recent}
-            if self._reconcile_first_seen(today, live):
+            if self._reconcile_first_seen(today, box_tz, live):
                 seen_dirty = True
             self._reconciled_once = True
 
@@ -787,7 +804,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
 
         # Activity-vs-typical and new-species-momentum figures (store-only).
-        metrics = self._compute_window_metrics(today)
+        metrics = self._compute_window_metrics(today, box_tz)
         typical_daily = metrics["typical_daily"]
         latest_day_total = metrics["latest_day_total"]
         latest_day = metrics["latest_day_date"]
@@ -1441,7 +1458,9 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
         return changed, ok
 
-    def _reconcile_first_seen(self, today: date, live: set[str]) -> bool:
+    def _reconcile_first_seen(
+        self, today: date, box_tz: tzinfo | None, live: set[str]
+    ) -> bool:
         """Reconcile the lifetime first-seen log against the TRUE per-day history.
 
         On its own `_seen_species` only records when the *integration* first
@@ -1462,14 +1481,22 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         days = self._daily_counts if self._bat_support else self._bird_days
         yesterday = (today - timedelta(days=1)).isoformat()
         changed = False
+        # Each logged species' first day, box-local (see _local_day), worked
+        # out once rather than per history row.
+        first_day: dict[str, str] = {}
         for day in sorted(days):
             for sp in days[day]:
                 prev = self._seen_species.get(sp)
                 if prev is None and day == yesterday and sp in live:
                     continue
-                if prev is None or day < prev[:10]:
-                    self._seen_species[sp] = day
-                    changed = True
+                if prev is not None:
+                    if sp not in first_day:
+                        first_day[sp] = _local_day(prev, box_tz) or prev[:10]
+                    if day >= first_day[sp]:
+                        continue
+                self._seen_species[sp] = day
+                first_day[sp] = day
+                changed = True
         return changed
 
     def _decide_bat_support(self) -> None:
@@ -1595,7 +1622,9 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         _apply_rarity_scores(view, self._baseline_ranks, self._baseline_species_count)
         return view
 
-    def _compute_window_metrics(self, today: date) -> dict[str, Any]:
+    def _compute_window_metrics(
+        self, today: date, box_tz: tzinfo | None
+    ) -> dict[str, Any]:
         """Activity-vs-typical and new-species-momentum figures, derived purely
         from the stored per-day counts and the first-seen log (no API calls).
 
@@ -1603,9 +1632,8 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         to the mean of completed days over the trailing ACTIVITY_BASELINE_DAYS,
         excluding zero/offline days — a stable full-day-vs-full-day ratio.
         Momentum counts species first heard in the last NEW_SPECIES_WINDOW_DAYS
-        and the gap since the most recent lifetime-first. first_seen values are
-        ISO strings (date or datetime); compared on the YYYY-MM-DD prefix
-        (lexicographic == chronological for ISO).
+        and the gap since the most recent lifetime-first, both on box-local
+        dates (see _local_day), like `today`.
         """
         today_str = today.isoformat()
         baseline_cutoff = (today - timedelta(days=ACTIVITY_BASELINE_DAYS)).isoformat()
@@ -1624,7 +1652,9 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         new_cutoff = (today - timedelta(days=new_days)).isoformat()
         first_seen_dates = [
-            fs[:10] for sp, fs in self._seen_species.items() if fs and not self._is_bat(sp)
+            day
+            for sp, fs in self._seen_species.items()
+            if fs and not self._is_bat(sp) and (day := _local_day(fs, box_tz))
         ]
         new_species_window = sum(1 for fs in first_seen_dates if fs >= new_cutoff)
         days_since_new: int | None = None
