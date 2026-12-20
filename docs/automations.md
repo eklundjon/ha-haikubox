@@ -58,6 +58,8 @@ Then go to **Settings → Automations & scenes → Create automation → Use blu
 
 > On Android the photo shows in the notification. On iPhone you'll see it when you long-press or expand the notification.
 
+An imported blueprint doesn't update with the integration. To pick up a newer version, go to **Settings → Automations & scenes → Blueprints**, open the blueprint's ⋮ menu and choose **Re-import blueprint**. Automations built from it keep their settings, but any edits you made to the blueprint file itself are overwritten.
+
 ## Event reference
 
 All the triggers use one event, `haikubox_event`, and its `type` field says which kind it is. You can trigger on the event directly (**When → Other → Manual event**, event type `haikubox_event`) if you want one automation for several boxes or want to filter on the fields yourself.

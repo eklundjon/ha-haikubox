@@ -32,7 +32,7 @@ blueprint:
     notification_title:
       name: Notification title
       description: Title of the push notification.
-      default: An unusual visitor returned! 🐦
+      default: An unusual visitor returned!
     notification_message:
       name: Notification message
       description: >
@@ -40,6 +40,9 @@ blueprint:
         {{ device_name }} (the box), and {{ days_absent }} (days since the
         previous sighting).
       default: "{{ species }} is back at {{ device_name }} after {{ days_absent }} days away."
+
+# Several events can fire in one poll; queue the runs so none is dropped.
+mode: queued
 
 triggers:
   - trigger: device
@@ -63,11 +66,12 @@ actions:
     title: !input notification_title
     message: !input notification_message
     # When the call recording is cached, attach it (audio_url) and keep the
-    # photo via `image`; otherwise fall back to a photo attachment. The app
-    # reads the file type from the URL's extension. iOS plays the .m4a clips;
-    # clips cached without ffmpeg (or by versions up to 1.0.0) are FLAC, which
-    # it doesn't. Android shows the photo only.
+    # photo via `image`; otherwise fall back to a photo attachment. `image` is
+    # left out when there's no photo. The app reads the file type from the
+    # URL's extension. iOS plays the .m4a clips; clips cached without ffmpeg
+    # (or by versions up to 1.0.0) are FLAC, which it doesn't. Android shows
+    # the photo only.
     data: >
-      {{ {'image': image_url, 'attachment': {'url': audio_url}}
-         if audio_url else
-         ({'image': image_url, 'attachment': {'url': image_url}} if image_url else {}) }}
+      {% set attachment = audio_url or image_url %}
+      {% set data = {'attachment': {'url': attachment}} if attachment else {} %}
+      {{ dict(data, image=image_url) if image_url else data }}
