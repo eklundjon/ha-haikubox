@@ -8,17 +8,13 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr
 
 from custom_components.haikubox.const import (
     CONF_NOTABLE_RARITY_WEIGHT,
-    CONF_SERIAL,
-    DOMAIN,
     EVENT_HAIKUBOX,
 )
 
-from .coordinator_helpers import ENTRY_ID, make_coordinator
-from .ha_compat import MockConfigEntry
+from .coordinator_helpers import add_entry, make_coordinator
 
 SERIAL = "TESTSERIAL"
 _NOW = datetime.now(UTC)
@@ -46,13 +42,7 @@ WREN = ("Carolina Wren", "Thryothorus ludovicianus", "carwre")
 
 @pytest.fixture
 def events(hass: HomeAssistant) -> list:
-    entry = MockConfigEntry(
-        domain=DOMAIN, unique_id=SERIAL, data={CONF_SERIAL: SERIAL}, entry_id=ENTRY_ID
-    )
-    entry.add_to_hass(hass)
-    dr.async_get(hass).async_get_or_create(
-        config_entry_id=entry.entry_id, identifiers={(DOMAIN, SERIAL)}
-    )
+    add_entry(hass, serial=SERIAL, device=True)
     captured: list = []
     hass.bus.async_listen(EVENT_HAIKUBOX, callback(lambda e: captured.append(e.data)))
     return captured
@@ -75,12 +65,9 @@ def _coordinator(hass, history: dict[str, dict[str, int]], fetched: dict[str, di
             return {}
         return fetched.get(date_str)
 
-    async def fake_box_tz():
-        return UTC
 
-    c._fetch_detections = fake_detections
-    c._fetch_daily_count = fake_daily_count
-    c._async_box_tz = fake_box_tz
+    c._api.fetch_detections = fake_detections
+    c._api.fetch_daily_count = fake_daily_count
     return c
 
 
@@ -163,7 +150,7 @@ async def test_species_in_older_history_is_logged_quietly(
         ("2026-12-19", 0),  # a date from the history is already box-local
     ],
 )
-def test_days_since_new_species_uses_the_box_day(
+async def test_days_since_new_species_uses_the_box_day(
     hass: HomeAssistant, first_seen: str, days_since: int
 ) -> None:
     """The gap since the newest first sighting compares box-local dates, so an
@@ -176,7 +163,7 @@ def test_days_since_new_species_uses_the_box_day(
     assert metrics["days_since_new"] == days_since
 
 
-def test_reconcile_keeps_an_evening_first_sighting_west_of_utc(
+async def test_reconcile_keeps_an_evening_first_sighting_west_of_utc(
     hass: HomeAssistant,
 ) -> None:
     """A species first heard at 19:00 Pacific is logged with a UTC timestamp

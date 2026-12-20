@@ -7,19 +7,15 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr
 
 from custom_components.haikubox import bats
 from custom_components.haikubox.const import (
     CONF_NOTABLE_RARITY_WEIGHT,
-    CONF_SERIAL,
     CONF_WATCHED_SPECIES,
-    DOMAIN,
     EVENT_HAIKUBOX,
 )
 
-from .coordinator_helpers import ENTRY_ID, make_coordinator
-from .ha_compat import MockConfigEntry
+from .coordinator_helpers import add_entry, make_coordinator
 
 SERIAL = "E4B063BBB044"
 _NOW = datetime.now(UTC)
@@ -55,13 +51,7 @@ def bundled_names(monkeypatch):
 
 @pytest.fixture
 def events(hass: HomeAssistant) -> list:
-    entry = MockConfigEntry(
-        domain=DOMAIN, unique_id=SERIAL, data={CONF_SERIAL: SERIAL}, entry_id=ENTRY_ID
-    )
-    entry.add_to_hass(hass)
-    dr.async_get(hass).async_get_or_create(
-        config_entry_id=entry.entry_id, identifiers={(DOMAIN, SERIAL)}
-    )
+    add_entry(hass, serial=SERIAL, device=True)
     captured: list = []
     hass.bus.async_listen(EVENT_HAIKUBOX, callback(lambda e: captured.append(e.data)))
     return captured
@@ -92,12 +82,9 @@ def _coordinator(hass, *, bat_support: bool, options: dict | None = None):
             return dict(_TODAY_COUNTS)
         return c._daily_counts.get(date_str, {})
 
-    async def fake_box_tz():
-        return UTC
 
-    c._fetch_detections = fake_detections
-    c._fetch_daily_count = fake_daily_count
-    c._async_box_tz = fake_box_tz
+    c._api.fetch_detections = fake_detections
+    c._api.fetch_daily_count = fake_daily_count
     return c
 
 
@@ -251,7 +238,7 @@ async def test_last_bat_found_under_a_morning_of_birds(hass: HomeAssistant, even
     async def busy_morning(hours):
         return {"detections": morning + night}
 
-    c._fetch_detections = busy_morning
+    c._api.fetch_detections = busy_morning
     data = await c._async_update_data()
 
     assert data["last_detection"]["species"] == "American Robin"
@@ -330,7 +317,7 @@ async def test_headline_audio_caches_last_bird_when_bat_is_newest(
     async def fake_det(hours):
         return payload
 
-    c._fetch_detections = fake_det
+    c._api.fetch_detections = fake_det
     data = await c._async_update_data()
 
     assert data["notable_detection"]["species"] == "Northern Cardinal"

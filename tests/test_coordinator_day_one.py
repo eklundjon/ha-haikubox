@@ -47,12 +47,9 @@ def _new_box(hass, today_counts, detections=()):
     async def fake_detections(hours):
         return {"detections": list(detections)}
 
-    async def fake_box_tz():
-        return UTC
 
-    c._fetch_daily_count = fake_daily_count
-    c._fetch_detections = fake_detections
-    c._async_box_tz = fake_box_tz
+    c._api.fetch_daily_count = fake_daily_count
+    c._api.fetch_detections = fake_detections
     return c
 
 
@@ -94,7 +91,7 @@ async def test_no_baseline_when_todays_fetch_fails(hass: HomeAssistant) -> None:
             raise HaikuboxApiError("transport error: down")
         return None
 
-    c._fetch_daily_count = failing_daily_count
+    c._api.fetch_daily_count = failing_daily_count
     with pytest.raises(UpdateFailed) as excinfo:
         await c._async_update_data()
     assert excinfo.value.translation_key == "no_baseline"

@@ -1,44 +1,50 @@
 """Helpers for building a HaikuboxCoordinator in unit tests.
 
-The coordinator does all the real work, but its __init__ wires up an aiohttp
-session, Store objects, image/audio caches and the DataUpdateCoordinator base.
-For unit tests we bypass __init__ (via __new__) and set just the attributes the
-method under test touches — the same approach scripts/coordinator_smoke.py uses
-to drive _async_update_data deterministically.
+The coordinator is built with its real __init__, from a MockConfigEntry, so it
+gets every attribute production does and real Store objects (the `hass`
+fixture mocks storage, so saves land in `hass_storage`). Only the collaborators
+that would reach the network are swapped: the API client for a StubApi, and
+the image cache for FakeImages. Construction doesn't load the stores; call
+`await c._async_setup()` for that.
 """
 
 from __future__ import annotations
 
-from datetime import UTC
-from types import SimpleNamespace
+from datetime import UTC, tzinfo
 from typing import Any
 
-from custom_components.haikubox.api import HaikuboxApiClient
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
+
+from custom_components.haikubox.const import CONF_DEVICE_NAME, CONF_SERIAL, DOMAIN
 from custom_components.haikubox.coordinator import HaikuboxCoordinator
 
-_STORE_ATTRS = (
-    "_store",
-    "_sp_codes_store",
-    "_sci_names_store",
-    "_last_seen_store",
-    "_daily_store",
-    "_events_store",
-    "_by_class_store",
-    "_seen_today_store",
-)
+from .ha_compat import MockConfigEntry
+
+# The default config entry's id and box serial.
+ENTRY_ID = "test_entry"
+SERIAL = "TESTSERIAL"
 
 
-class FakeStore:
-    """A Store that loads nothing and silently accepts saves/removes."""
+class StubApi:
+    """A HaikuboxApiClient stand-in with no network.
 
-    async def async_load(self) -> Any:
-        return None
+    The box timezone is UTC unless given. Serve a poll by assigning async
+    callables in place of the fetch methods, e.g.
+    ``c._api.fetch_detections = fake``. A fetch nobody stubbed fails the test.
+    """
 
-    async def async_save(self, data: Any) -> None:
-        return None
+    def __init__(self, box_tz: tzinfo | None = UTC) -> None:
+        self.box_tz = box_tz
 
-    async def async_remove(self) -> None:
-        return None
+    async def async_box_tz(self) -> tzinfo | None:
+        return self.box_tz
+
+    async def fetch_detections(self, hours: int) -> Any:
+        raise AssertionError("fetch_detections called but not stubbed")
+
+    async def fetch_daily_count(self, date_str: str) -> dict[str, int] | None:
+        raise AssertionError(f"fetch_daily_count({date_str}) called but not stubbed")
 
 
 class FakeImages:
@@ -54,56 +60,58 @@ class FakeImages:
         return f"/haikubox/cache/{sp_code}.jpeg"
 
 
-# The throwaway config entry's id. A test that registers the device for event
-# firing registers it under a MockConfigEntry with this id.
-ENTRY_ID = "test_entry"
+def add_entry(
+    hass: HomeAssistant,
+    *,
+    serial: str = SERIAL,
+    data: dict[str, Any] | None = None,
+    options: dict[str, Any] | None = None,
+    device: bool = False,
+) -> MockConfigEntry:
+    """Add a Haikubox config entry, and with `device` register its device
+    (which `_fire_event` needs before it fires anything)."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=serial,
+        entry_id=ENTRY_ID,
+        data={CONF_SERIAL: serial, CONF_DEVICE_NAME: "Test Box", **(data or {})},
+        options=options or {},
+    )
+    entry.add_to_hass(hass)
+    if device:
+        dr.async_get(hass).async_get_or_create(
+            config_entry_id=entry.entry_id, identifiers={(DOMAIN, serial)}
+        )
+    return entry
 
 
-def make_coordinator(hass, *, config_entry=None, options=None, **attrs):
-    """Build a coordinator via __new__ with deterministic fakes.
+def make_coordinator(
+    hass: HomeAssistant,
+    *,
+    serial: str = SERIAL,
+    data: dict[str, Any] | None = None,
+    options: dict[str, Any] | None = None,
+    **attrs: Any,
+) -> HaikuboxCoordinator:
+    """Build a coordinator with the real __init__ and no network.
 
-    Pass `options` for a throwaway config entry, or `config_entry` to use a real
-    one (needed when a test registers the device, e.g. for event firing). Any
-    extra keyword overrides a default attribute (e.g. ``serial=...``).
+    Uses the entry a fixture already added with `add_entry` (to register the
+    device), merging in `data` and replacing its options with `options`;
+    otherwise adds one from `serial`, `data` and `options`. Any extra keyword
+    overrides an attribute after construction (e.g. ``_daily_counts={...}``).
     """
-    c = HaikuboxCoordinator.__new__(HaikuboxCoordinator)
-    c.hass = hass
-    c.serial = "TESTSERIAL"
-    c.device_name = "Test Box"
-    c.config_entry = config_entry or SimpleNamespace(options=options or {}, entry_id=ENTRY_ID)
-    # API client with the box tz pre-resolved (no network in unit tests). Tests
-    # that drive a poll still stub c._fetch_* / c._async_box_tz directly.
-    c._api = HaikuboxApiClient(None, c.serial)
-    c._api._box_tz = UTC
+    entry = hass.config_entries.async_get_entry(ENTRY_ID)
+    if entry is None:
+        entry = add_entry(hass, serial=serial, data=data, options=options)
+    elif data is not None or options is not None:
+        hass.config_entries.async_update_entry(
+            entry,
+            data={**entry.data, **(data or {})},
+            options=entry.options if options is None else options,
+        )
+    c = HaikuboxCoordinator(hass, entry)
+    c._api = StubApi()
     c._images = FakeImages()
-    c._audio = None
-    c._audio_enabled = False
-    c._latest_wav_by_species = {}
-    c._event_buffer = []
-    c._bat_support = False
-    c._last_by_class = {"bird": None, "bat": None}
-    c._prev_recent_bats = None
-    c._prev_recent_species = None
-    c._seen_today = set()
-    c._seen_today_date = None
-    c._first_of_day_primed = False
-    c._first_of_day_tz = None
-    c._reconciled_once = False
-    c._seen_species = {}
-    c._sp_codes = {}
-    c._sci_names = {}
-    c._last_seen = {}
-    c._baseline_ranks = {}
-    c._baseline_species_count = 0
-    c._baseline_items = []
-    c._daily_counts = {}
-    c._bird_days_cache = None
-    c._backfill_complete = False
-    c._backfill_cursor = None
-    c._backfill_misses = 0
-    c._stats_imported_date = None
-    for attr in _STORE_ATTRS:
-        setattr(c, attr, FakeStore())
     for key, value in attrs.items():
         setattr(c, key, value)
     return c

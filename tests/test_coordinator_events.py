@@ -6,21 +6,17 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr
 
 from custom_components.haikubox.const import (
     CONF_ABSENCE_DAYS,
-    CONF_SERIAL,
     CONF_WATCHED_SPECIES,
-    DOMAIN,
     EVENT_HAIKUBOX,
     TRIGGER_NEW_SPECIES,
     TRIGGER_UNUSUAL_VISITOR,
     TRIGGER_WATCHED_SPECIES,
 )
 
-from .coordinator_helpers import ENTRY_ID, make_coordinator
-from .ha_compat import MockConfigEntry
+from .coordinator_helpers import add_entry, make_coordinator
 
 SERIAL = "100000003d7c9f2b"
 
@@ -49,13 +45,7 @@ def fire_ctx(hass: HomeAssistant):
     identifiers (not via the config entry), so the coordinator only needs a
     plain options dict — supplied per test through the factory.
     """
-    entry = MockConfigEntry(
-        domain=DOMAIN, unique_id=SERIAL, data={CONF_SERIAL: SERIAL}, entry_id=ENTRY_ID
-    )
-    entry.add_to_hass(hass)
-    dr.async_get(hass).async_get_or_create(
-        config_entry_id=entry.entry_id, identifiers={(DOMAIN, SERIAL)}
-    )
+    add_entry(hass, serial=SERIAL, device=True)
     events: list = []
     hass.bus.async_listen(EVENT_HAIKUBOX, callback(lambda e: events.append(e)))
 
