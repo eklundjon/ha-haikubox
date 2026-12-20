@@ -3,17 +3,19 @@
 Stateless functions extracted from coordinator.py: they take raw API payloads
 or detection records and return transformed data, with no coordinator/HA state.
 Kept together so the coordinator module stays focused on orchestration.
+
+The helpers that take a raw payload expect the `{"detections": [item, ...]}`
+shape that bats.split_detections returns, with every item a dict: that's where
+a malformed /detections reply is cleaned up, once. Values inside an item (`dt`,
+`wav`, `cn`, ...) still come straight from the API, so they're checked here.
 """
 
 from __future__ import annotations
 
-import logging
 from datetime import UTC, date, datetime
 from typing import Any
 
 from .const import IMAGES_BASE
-
-_LOGGER = logging.getLogger(__name__)
 
 
 def _parse_dt(value: Any) -> datetime | None:
@@ -52,7 +54,7 @@ def _moment(value: Any) -> datetime:
     return _parse_dt(value) or _EARLIEST
 
 
-def _filter_by_dt(raw: Any, threshold: datetime) -> list[dict[str, Any]]:
+def _filter_by_dt(raw: dict[str, Any], threshold: datetime) -> list[dict[str, Any]]:
     """Return raw detection items whose `dt` is at or after the threshold.
 
     Used to derive the recent-window subset from the single 24h /detections
@@ -61,15 +63,8 @@ def _filter_by_dt(raw: Any, threshold: datetime) -> list[dict[str, Any]]:
     a recent-window record is detections-in-the-last-hour, not
     detections-in-the-last-24-hours.
     """
-    if not isinstance(raw, dict):
-        return []
-    items = raw.get("detections", [])
-    if not isinstance(items, list):
-        return []
     out: list[dict[str, Any]] = []
-    for item in items:
-        if not isinstance(item, dict):
-            continue
+    for item in raw["detections"]:
         dt = _parse_dt(item.get("dt"))
         if dt is None:
             continue
@@ -99,17 +94,12 @@ def clip_ref(item: dict[str, Any]) -> str | None:
     return f"{wav}#t={offset:g}" if offset > 0 else wav
 
 
-def _latest_wav_by_species(raw: Any) -> dict[str, str]:
+def _latest_wav_by_species(raw: dict[str, Any]) -> dict[str, str]:
     """Map species code → the `wav` (presigned clip URL) of its most-recent
     detection in the raw payload. Per-species records resolve audio against
     this (their record is that species' latest detection)."""
     out: dict[str, tuple[datetime, str]] = {}  # spCode → (dt, wav)
-    items = raw.get("detections", []) if isinstance(raw, dict) else []
-    if not isinstance(items, list):
-        return {}
-    for item in items:
-        if not isinstance(item, dict):
-            continue
+    for item in raw["detections"]:
         code = item.get("spCode")
         wav = clip_ref(item)
         if not code or not wav or code == "soundscape":
@@ -121,7 +111,7 @@ def _latest_wav_by_species(raw: Any) -> dict[str, str]:
     return {code: wav for code, (dt, wav) in out.items()}
 
 
-def _normalise_detections(raw: Any) -> list[dict[str, Any]]:
+def _normalise_detections(raw: dict[str, Any]) -> list[dict[str, Any]]:
     """Collapse the flat detections list into one record per species.
 
     `last_seen` comparisons go through _parse_dt and are evaluated on
@@ -130,19 +120,9 @@ def _normalise_detections(raw: Any) -> list[dict[str, Any]]:
     reads strings), but the question of "which dt is later" is answered
     on parsed datetimes.
     """
-    if not isinstance(raw, dict):
-        _LOGGER.debug("Unexpected detections payload type: %s", type(raw))
-        return []
-
-    items = raw.get("detections", [])
-    if not isinstance(items, list):
-        return []
-
     by_species: dict[str, dict[str, Any]] = {}
 
-    for item in items:
-        if not isinstance(item, dict):
-            continue
+    for item in raw["detections"]:
         sp_code = item.get("spCode", "")
         if sp_code == "soundscape" or (item.get("cn") or "").lower() == "soundscape":
             continue
@@ -180,7 +160,7 @@ def _normalise_detections(raw: Any) -> list[dict[str, Any]]:
     return results
 
 
-def _first_seen_per_species(raw: Any) -> dict[str, str]:
+def _first_seen_per_species(raw: dict[str, Any]) -> dict[str, str]:
     """Earliest `dt` (as the original ISO string) per species in the raw
     payload. Used by the fresh-install bootstrap so seeded species get
     their actual first-observation timestamp rather than the latest one
@@ -189,14 +169,7 @@ def _first_seen_per_species(raw: Any) -> dict[str, str]:
     """
     out: dict[str, str] = {}
     best_parsed: dict[str, datetime] = {}
-    if not isinstance(raw, dict):
-        return out
-    items = raw.get("detections", [])
-    if not isinstance(items, list):
-        return out
-    for item in items:
-        if not isinstance(item, dict):
-            continue
+    for item in raw["detections"]:
         sp_code = item.get("spCode", "")
         if sp_code == "soundscape" or (item.get("cn") or "").lower() == "soundscape":
             continue
@@ -255,8 +228,6 @@ def _ranks_from_counts(
     ranks: dict[str, int] = {}
     items: list[dict[str, Any]] = []
     for idx, (name, count) in enumerate(sorted_items):
-        if not name:
-            continue
         rank = idx + 1
         ranks[name] = rank
         items.append({"species": name, "count": int(count), "rank": rank})
@@ -309,17 +280,10 @@ def _apply_notability_scores(
     for d in detections:
         rarity = d.get("rarity_score", 0.0) or 0.0
         recency = 0.0
-        last_seen = d.get("last_seen")
-        if isinstance(last_seen, str) and last_seen:
-            try:
-                dt = datetime.fromisoformat(last_seen)
-            except ValueError:
-                dt = None
-            if dt is not None:
-                if dt.tzinfo is None:
-                    dt = dt.replace(tzinfo=UTC)
-                age_seconds = max(0.0, (now - dt).total_seconds())
-                recency = max(0.0, 1.0 - age_seconds / window_seconds)
+        dt = _parse_dt(d.get("last_seen"))
+        if dt is not None:
+            age_seconds = max(0.0, (now - dt).total_seconds())
+            recency = max(0.0, 1.0 - age_seconds / window_seconds)
         d["notability_score"] = round(
             rarity_weight * rarity + recency_weight * recency, 4
         )
@@ -365,7 +329,7 @@ def _ranked(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _build_recent_events(
-    raw: Any,
+    raw: dict[str, Any],
     baseline_ranks: dict[str, int],
     baseline_species_count: int,
     image_url_for,
@@ -383,17 +347,9 @@ def _build_recent_events(
     URL when available, falling back to the API URL otherwise (matching
     how the per-species records' image_url is derived).
     """
-    if not isinstance(raw, dict):
-        return []
-    items = raw.get("detections", [])
-    if not isinstance(items, list):
-        return []
-
     denom = max(baseline_species_count, 1)
     events: list[dict[str, Any]] = []
-    for item in items:
-        if not isinstance(item, dict):
-            continue
+    for item in raw["detections"]:
         sp_code = item.get("spCode", "")
         if sp_code == "soundscape" or (item.get("cn") or "").lower() == "soundscape":
             continue

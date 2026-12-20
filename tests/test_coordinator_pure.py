@@ -25,12 +25,6 @@ def test_first_seen_picks_earliest_and_skips_soundscape() -> None:
     assert _first_seen_per_species(raw) == {"Robin": "2026-06-01T08:00:00Z"}
 
 
-def test_first_seen_handles_bad_shapes() -> None:
-    assert _first_seen_per_species(None) == {}
-    assert _first_seen_per_species({"detections": "nope"}) == {}
-    assert _first_seen_per_species({}) == {}
-
-
 def test_sanitize_keeps_valid_and_coerces_counts() -> None:
     raw = {
         "2026-06-01": {"Robin": 5, "Owl": "2"},  # str count -> int

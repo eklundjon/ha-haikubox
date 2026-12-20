@@ -44,11 +44,10 @@ async def async_import_history_statistics(
     det_stats: list[StatisticData] = []
     sp_stats: list[StatisticData] = []
     cumulative = 0.0
+    # Day keys are valid ISO dates: checked when the store loads, and written
+    # with date.isoformat() since.
     for day_str in sorted(daily_counts):
-        try:
-            day = date.fromisoformat(day_str)
-        except (TypeError, ValueError):
-            continue
+        day = date.fromisoformat(day_str)
         counts = daily_counts[day_str] or {}
         total = sum(counts.values())
         species = float(len(counts))
