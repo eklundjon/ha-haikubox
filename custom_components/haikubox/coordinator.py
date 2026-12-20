@@ -463,7 +463,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # fills days as the deep backfill keeps accumulating them. No recorder →
         # skip cleanly for the day.
         if self._stats_imported_date != today:
-            if "recorder" not in (self.hass.config.components if self.hass else ()):
+            if "recorder" not in self.hass.config.components:
                 self._stats_imported_date = today
             elif self._daily_counts:
                 try:
@@ -1070,10 +1070,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Fetch the call clip first, so the event's audio_url finds it (the
             # headline audio step above only covers this poll's recent species).
             wav = self._latest_wav_by_species.get(record["sp_code"])
-            if (
-                wav and self._audio_enabled and self._audio
-                and record["classification"] != BAT
-            ):
+            if wav and self._audio_enabled and record["classification"] != BAT:
                 await self._audio.async_fetch(wav)
             self._fire_event(TRIGGER_FIRST_OF_DAY, record, local_date=local_today)
 
@@ -1199,7 +1196,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # be audible, which is planned separately.
             r["audio_url"] = (
                 self._audio.url_for(wav)
-                if (self._audio_enabled and self._audio and not is_bat_code(r.get("sp_code")))
+                if (self._audio_enabled and not is_bat_code(r.get("sp_code")))
                 else None
             )
         return records
@@ -1243,7 +1240,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "scientific_name": record.get("scientific_name"),
                 "sp_code": sp_code,
                 "image_url": record.get("image_url"),
-                "audio_url": self._audio.url_for(wav) if (wav and self._audio) else None,
+                "audio_url": self._audio.url_for(wav),
                 "last_seen": record.get("last_seen"),
                 "count": record.get("count"),
                 "rarity_score": record.get("rarity_score"),
