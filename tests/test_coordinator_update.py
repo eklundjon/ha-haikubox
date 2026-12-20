@@ -125,6 +125,42 @@ async def test_update_data_headline_outputs(hass: HomeAssistant) -> None:
     assert coordinator._seen_species
 
 
+@pytest.mark.parametrize("today_ok", [True, False], ids=["counts", "fetch-failed"])
+async def test_rarest_counts_use_todays_true_counts(
+    hass: HomeAssistant, today_ok: bool
+) -> None:
+    """rarest_species' 7-day counts add today's /daily-count to the completed
+    days. The /detections sample (at most 5 a species, reaching into
+    yesterday) stands in only when today's counts couldn't be fetched."""
+    c = make_coordinator(hass, options={CONF_NOTABLE_RARITY_WEIGHT: 100})
+    _seed_history(c)
+
+    async def fake_detections(hours):
+        return _DETECTIONS
+
+    async def fake_daily_count(date_str):
+        if date_str == _TODAY.isoformat():
+            if not today_ok:
+                raise HaikuboxApiError("blip")
+            return dict(_TODAY_COUNTS)
+        return c._daily_counts.get(date_str, {})
+
+    async def fake_box_tz():
+        return UTC
+
+    c._fetch_detections = fake_detections
+    c._fetch_daily_count = fake_daily_count
+    c._async_box_tz = fake_box_tz
+    data = await c._async_update_data()
+
+    counts = {r["species"]: r["count"] for r in data["rarest_species"]}
+    # Completed days 1-6: Robin 81..86 = 501, Cardinal 6 x 30 = 180, Owl 1 (day 4).
+    if today_ok:
+        assert counts == {"American Robin": 621, "Northern Cardinal": 224, "Barred Owl": 3}
+    else:  # plus the sample: 3 Robins, 1 Cardinal, 1 Owl
+        assert counts == {"American Robin": 504, "Northern Cardinal": 181, "Barred Owl": 2}
+
+
 async def test_update_data_filters_soundscape(hass: HomeAssistant) -> None:
     data, _ = await _run_poll(hass)
     for key in ("recent_detections", "daily_top_species", "notable_detections"):

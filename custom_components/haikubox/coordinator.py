@@ -674,11 +674,20 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if seen_dirty:
             await self._store.async_save(self._seen_species)
 
+        # Split today's counts (fetched at the top) now, so bat names learned
+        # from this poll's detections count.
+        today_species, today_bats = split_counts(today_all, self._is_bat)
+
         # rarest_species: species heard in the last 7 days, scored by the
-        # trailing-window rarity baseline. The 7-day set comes from the
-        # persisted daily_counts (completed days) plus today's live 24h list
-        # (so today counts before it's a completed day in the store).
-        seven_day_rare = self._build_rarest(daily_count, today)
+        # trailing-window rarity baseline: the completed days in the store
+        # plus today's counts. If today's counts couldn't be fetched, the 24h
+        # /detections sample stands in for them, so today's species still show.
+        seven_day_rare = self._build_rarest(
+            today_species
+            if today_ok
+            else {d["species"]: d.get("count", 0) for d in daily_count if d.get("species")},
+            today,
+        )
 
         # Notability: weighted blend of rarity_score (yearly-rank-derived,
         # stable across the day) and recency_score (linear decay over a 24h
@@ -787,9 +796,6 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._bat_support:
             self._fire_bat_events(bat_recent, newly_seen_bats, bat_events, prior_bat)
 
-        # Split today's counts (fetched at the top) now, so bat names learned
-        # from this poll's detections count.
-        today_species, today_bats = split_counts(today_all, self._is_bat)
         today_total = sum(today_species.values()) if today_ok else None
 
         # first_of_day comes from today's true counts, which are complete and
@@ -1673,22 +1679,20 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
 
     def _build_rarest(
-        self, daily_count: list[dict[str, Any]], today: date
+        self, today_counts: dict[str, int], today: date
     ) -> list[dict[str, Any]]:
         """Species heard in the last 7 days, scored by the trailing-window
-        rarity baseline, rarest first. The 7-day set is the persisted completed
-        days plus today's live 24h list (so today counts before it lands in the
-        store as a completed day)."""
+        rarity baseline, rarest first. The 7 days are the completed days in
+        the store plus today, whose bird counts the caller passes (today isn't
+        a completed day yet)."""
         cutoff = (today - timedelta(days=6)).isoformat()  # 7 days incl. today
         counts7: dict[str, int] = {}
         for date_str, counts in self._bird_days.items():
             if date_str >= cutoff:
                 for sp, c in counts.items():
                     counts7[sp] = counts7.get(sp, 0) + int(c)
-        for d in daily_count:
-            sp = d.get("species")
-            if sp:
-                counts7[sp] = counts7.get(sp, 0) + int(d.get("count", 0))
+        for sp, c in today_counts.items():
+            counts7[sp] = counts7.get(sp, 0) + int(c)
 
         denom = max(self._baseline_species_count, 1)
         out: list[dict[str, Any]] = []

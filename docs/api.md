@@ -76,7 +76,7 @@ After setup the name is stored in `entry.data[CONF_DEVICE_NAME]`, and this endpo
 
 **Code:** `HaikuboxApiClient.fetch_detections` in [`api.py`](../custom_components/haikubox/api.py), called through the coordinator's `_fetch_detections`.
 
-`hours` can be 1 to 24. The integration always asks for 24, once per poll. Everything else comes from that one response by filtering on each item's `dt`: the 1-hour `recent_detections`, the `last_detection` event list, new-species tracking, and today's part of the 7-day rarest list.
+`hours` can be 1 to 24. The integration always asks for 24, once per poll. Everything else comes from that one response by filtering on each item's `dt`: the 1-hour `recent_detections`, the `last_detection` event list and new-species tracking.
 
 `_normalise_detections` in [`normalize.py`](../custom_components/haikubox/normalize.py) then:
 
@@ -104,7 +104,7 @@ Both the integration's clock and `dt` are in UTC. `dt` is parsed with `datetime.
 | Sensor or feature | Data used |
 |---|---|
 | `recent_detections`, new-species tracking | Items from the last hour |
-| `daily_count`, `daily_top_species`, `notable_species`, today's part of `rarest_species`, the first-install `_seen_species` seed | All 24 hours |
+| `daily_count`, `daily_top_species`, `notable_species`, the first-install `_seen_species` seed | All 24 hours |
 | `last_detection.detections` | A saved list of the last 50 detections, topped up from each poll's 24-hour data |
 | `last_bird_detection`, `last_bat_detection`, bat `new_species` and `bat_activity` | The bats in the 24-hour data, with bat support on |
 | `new_species.detections` | The saved `_seen_species` log |
@@ -177,7 +177,7 @@ The poll interval and recent window are in the options flow's **Advanced** secti
 | `/detections` fails with a `Retry-After` header (usually a `429`) | Same, and on Home Assistant 2025.12 and later the next poll waits as long as the header asks, capped at an hour. A delay shorter than the poll interval is ignored, since Home Assistant would otherwise poll sooner than usual. |
 | `/daily-count` returns `404` | No data for that day, or the box didn't exist yet. Not an error. |
 | `/daily-count` fails during history download (`429`, 5xx, timeout, connection error, unreadable reply) | Warning logged, download stops until the next poll, progress is saved, the 404 count isn't advanced, and the baseline is rebuilt from saved history |
-| Today's `/daily-count` fails | Today's figures (detections and species today, diversity, the bat counts) are `unknown` for the poll, not 0, which the recorder would take as a counter reset |
+| Today's `/daily-count` fails | Today's figures (detections and species today, diversity, the bat counts) are `unknown` for the poll, not 0, which the recorder would take as a counter reset. `rarest_species` counts today from the 24-hour `/detections` sample instead. |
 | No completed day with detections, and a download failed | `UpdateFailed`; sensors unavailable until the next good poll. HA retries a new install's first refresh automatically. |
 | No completed day with detections yet (a box set up today) | Rarity ranks from today's counts until a day completes; before the first detection there's nothing to rank |
 | Image download returns non-200 | Card uses the S3 URL; the next poll tries to save it again |
