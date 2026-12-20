@@ -174,6 +174,20 @@ class HaikuboxConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
 
+# Every numeric option is a whole number, but NumberSelector returns a float
+# (15 comes back as 15.0). The coordinator only does date and time maths with
+# them, where a float works, but store what the form means.
+_INT_OPTIONS = (
+    CONF_NOTABLE_RARITY_WEIGHT,
+    CONF_ABSENCE_DAYS,
+    CONF_AUDIO_CACHE_DAYS,
+    CONF_AUDIO_NORM_TARGET,
+    CONF_RECENT_WINDOW_HOURS,
+    CONF_SCAN_INTERVAL,
+    CONF_RARITY_WINDOW_DAYS,
+    CONF_NEW_SPECIES_WINDOW_DAYS,
+)
+
 # Collapsible UI sections in the options form. Presentation-only grouping keys;
 # their fields are flattened back into flat options on save.
 SECTION_WATCHED = "watched"
@@ -206,6 +220,9 @@ class HaikuboxOptionsFlow(OptionsFlow):
             data.update(user_input.get(SECTION_WATCHED, {}))
             data.update(user_input.get(SECTION_AUDIO, {}))
             data.update(user_input.get(SECTION_ADVANCED, {}))
+            for key in _INT_OPTIONS:
+                if key in data:
+                    data[key] = int(data[key])
             return self.async_create_entry(title="", data=data)
 
         opts = self.config_entry.options
@@ -229,6 +246,7 @@ class HaikuboxOptionsFlow(OptionsFlow):
         coordinator = getattr(self.config_entry, "runtime_data", None)
         known = coordinator.known_species if coordinator else []
         saved = opts.get(CONF_WATCHED_SPECIES) or []
+        extra = opts.get(CONF_WATCHED_EXTRA) or ""
         watch_options = [
             SelectOptionDict(value=n, label=n)
             for n in sorted(set(known) | set(saved))
@@ -277,11 +295,11 @@ class HaikuboxOptionsFlow(OptionsFlow):
                                 ),
                                 vol.Optional(
                                     CONF_WATCHED_EXTRA,
-                                    default=opts.get(CONF_WATCHED_EXTRA, ""),
+                                    default=extra,
                                 ): TextSelector(TextSelectorConfig(multiline=True)),
                             }
                         ),
-                        {"collapsed": not saved},
+                        {"collapsed": not (saved or extra.strip())},
                     ),
                     vol.Required(SECTION_AUDIO): section(
                         vol.Schema(
