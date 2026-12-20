@@ -102,21 +102,22 @@ async def test_options_flow_flattens_sections_to_top_level(
     assert SECTION_WATCHED not in entry.options
     assert SECTION_AUDIO not in entry.options
     assert SECTION_ADVANCED not in entry.options
-    # NumberSelector values come back as floats; that's fine for the coordinator
-    # (timedelta(minutes=15.0) etc.).
     assert entry.options == {
-        CONF_NOTABLE_RARITY_WEIGHT: 80.0,
-        CONF_ABSENCE_DAYS: 20.0,
+        CONF_NOTABLE_RARITY_WEIGHT: 80,
+        CONF_ABSENCE_DAYS: 20,
         CONF_WATCHED_SPECIES: [],
         CONF_WATCHED_EXTRA: "Snowy Owl",
         CONF_AUDIO_ENABLED: True,
-        CONF_AUDIO_CACHE_DAYS: 7.0,
-        CONF_AUDIO_NORM_TARGET: -3.0,
-        CONF_RECENT_WINDOW_HOURS: 6.0,
-        CONF_SCAN_INTERVAL: 15.0,
-        CONF_RARITY_WINDOW_DAYS: 180.0,
-        CONF_NEW_SPECIES_WINDOW_DAYS: 14.0,
+        CONF_AUDIO_CACHE_DAYS: 7,
+        CONF_AUDIO_NORM_TARGET: -3,
+        CONF_RECENT_WINDOW_HOURS: 6,
+        CONF_SCAN_INTERVAL: 15,
+        CONF_RARITY_WINDOW_DAYS: 180,
+        CONF_NEW_SPECIES_WINDOW_DAYS: 14,
     }
+    # NumberSelector hands back floats (15.0); they're stored as ints. The
+    # comparison above can't tell, since 15 == 15.0.
+    assert not [k for k, v in entry.options.items() if isinstance(v, float)]
 
 
 async def test_options_flow_prefills_saved_values(hass: HomeAssistant) -> None:
@@ -135,3 +136,26 @@ async def test_options_flow_prefills_saved_values(hass: HomeAssistant) -> None:
         m.default() for m in schema if getattr(m, "schema", None) == CONF_NOTABLE_RARITY_WEIGHT
     )
     assert weight_default == 55
+
+
+def _section_collapsed(result, key: str) -> bool:
+    marker = next(m for m in result["data_schema"].schema if getattr(m, "schema", None) == key)
+    return result["data_schema"].schema[marker].options["collapsed"]
+
+
+@pytest.mark.parametrize(
+    ("options", "collapsed"),
+    [
+        ({}, True),
+        ({CONF_WATCHED_EXTRA: "  \n"}, True),
+        ({CONF_WATCHED_SPECIES: ["Snowy Owl"]}, False),
+        ({CONF_WATCHED_EXTRA: "Snowy Owl"}, False),  # the free-text list alone
+    ],
+)
+async def test_watched_section_opens_when_a_watch_list_is_set(
+    hass: HomeAssistant, options: dict, collapsed: bool
+) -> None:
+    """The Watched species section starts open when either list is in use."""
+    entry = _entry(hass, **options)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert _section_collapsed(result, SECTION_WATCHED) is collapsed

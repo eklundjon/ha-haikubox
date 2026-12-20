@@ -97,6 +97,7 @@ def make_coordinator(hass, *, config_entry=None, options=None, **attrs):
     c._baseline_species_count = 0
     c._baseline_items = []
     c._daily_counts = {}
+    c._bird_days_cache = None
     c._backfill_complete = False
     c._backfill_cursor = None
     c._backfill_misses = 0

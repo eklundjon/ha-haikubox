@@ -3,7 +3,8 @@ history fill it, and when new_species fires."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 from homeassistant.core import HomeAssistant, callback
@@ -151,3 +152,45 @@ async def test_species_in_older_history_is_logged_quietly(
 
     assert _new_species(events) == []
     assert c._seen_species[WREN[0]] == _day(3)
+
+
+@pytest.mark.parametrize(
+    ("first_seen", "days_since"),
+    [
+        # A live first sighting at 19:15 Pacific, logged in UTC as the next day.
+        ("2026-12-20T03:15:00Z", 0),
+        ("2026-12-19T07:59:00Z", 1),  # 23:59 Pacific on the 18th
+        ("2026-12-19", 0),  # a date from the history is already box-local
+    ],
+)
+def test_days_since_new_species_uses_the_box_day(
+    hass: HomeAssistant, first_seen: str, days_since: int
+) -> None:
+    """The gap since the newest first sighting compares box-local dates, so an
+    evening sighting west of UTC doesn't come out at -1 days."""
+    c = make_coordinator(hass)
+    c._seen_species = {"American Robin": "2026-11-02", "Lazuli Bunting": first_seen}
+    metrics = c._compute_window_metrics(
+        date(2026, 12, 19), ZoneInfo("America/Los_Angeles")
+    )
+    assert metrics["days_since_new"] == days_since
+
+
+def test_reconcile_keeps_an_evening_first_sighting_west_of_utc(
+    hass: HomeAssistant,
+) -> None:
+    """A species first heard at 19:00 Pacific is logged with a UTC timestamp
+    dated the next day. When that box-local day lands in the history, the
+    reconciliation sees the same day and keeps the timestamp; only an earlier
+    day replaces it."""
+    c = make_coordinator(hass)
+    evening = "2026-12-19T03:00:00Z"  # 19:00 on the 18th, Pacific
+    c._seen_species = {"Lazuli Bunting": evening, "Varied Thrush": evening}
+    c._daily_counts = {
+        "2026-12-10": {"Varied Thrush": 1},
+        "2026-12-18": {"Lazuli Bunting": 2, "Varied Thrush": 3},
+    }
+    pacific = ZoneInfo("America/Los_Angeles")
+
+    assert c._reconcile_first_seen(date(2026, 12, 19), pacific, set())
+    assert c._seen_species == {"Lazuli Bunting": evening, "Varied Thrush": "2026-12-10"}

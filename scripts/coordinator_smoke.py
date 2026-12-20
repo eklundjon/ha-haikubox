@@ -66,11 +66,16 @@ async def main() -> None:
     c._latest_wav_by_species = {}
     c._event_buffer = []
     c._prev_recent_species = None
+    c._seen_today = set()
+    c._seen_today_date = None
+    c._first_of_day_primed = False
+    c._first_of_day_tz = None
     c._bat_support = False
     c._last_by_class = {"bird": None, "bat": None}
     c._prev_recent_bats = None
     for attr in ("_store", "_sp_codes_store", "_sci_names_store", "_last_seen_store",
-                 "_daily_store", "_events_store", "_by_class_store"):
+                 "_daily_store", "_events_store", "_by_class_store",
+                 "_seen_today_store"):
         setattr(c, attr, _FakeStore())
     c._sp_codes, c._sci_names, c._last_seen, c._seen_species = {}, {}, {}, {}
     c._baseline_ranks, c._baseline_species_count, c._baseline_items = {}, 0, []
@@ -80,6 +85,7 @@ async def main() -> None:
     # yesterday] with backfill_complete so _ensure_daily_counts fetches nothing.
     today = _NOW.date()
     c._daily_counts = {}
+    c._bird_days_cache = None
     for n in range(1, 9):
         d = (today - timedelta(days=n)).isoformat()
         c._daily_counts[d] = {"American Robin": 80 + n, "Northern Cardinal": 30,

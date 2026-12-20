@@ -6,6 +6,7 @@ from custom_components.haikubox.normalize import (
     _build_recent_events,
     _first_seen_per_species,
     _latest_wav_by_species,
+    _moment,
     _normalise_detections,
     _sanitize_daily_counts,
     clip_ref,
@@ -89,3 +90,30 @@ def test_null_names_read_as_unknown() -> None:
     assert (rec["species"], rec["scientific_name"]) == ("Unknown", "")
     [ev] = _build_recent_events(raw, {}, 0, lambda code: None, 5)
     assert (ev["species"], ev["scientific_name"]) == ("Unknown", "")
+
+
+# The API leaves the fraction off when it's zero, so one second's detections
+# can come as "...:44Z" and "...:44.5Z". As strings, "." sorts before "Z".
+_WHOLE = "2026-12-17T21:57:44Z"
+_LATER = "2026-12-17T21:57:44.500000Z"
+
+
+def test_moment_orders_by_time_not_by_string() -> None:
+    assert _LATER < _WHOLE
+    assert _moment(_LATER) > _moment(_WHOLE)
+    assert sorted([None, _WHOLE, "junk", _LATER], key=_moment, reverse=True)[:2] == [
+        _LATER,
+        _WHOLE,
+    ]
+
+
+def test_latest_wav_and_recent_events_order_within_a_second() -> None:
+    raw = {
+        "detections": [
+            {"cn": "Robin", "spCode": "amerob", "dt": _LATER, "wav": f"{_CLIP}?b"},
+            {"cn": "Robin", "spCode": "amerob", "dt": _WHOLE, "wav": f"{_CLIP}?a"},
+        ]
+    }
+    assert _latest_wav_by_species(raw) == {"amerob": f"{_CLIP}?b"}
+    events = _build_recent_events(raw, {}, 0, lambda code: None, 5)
+    assert [e["last_seen"] for e in events] == [_LATER, _WHOLE]

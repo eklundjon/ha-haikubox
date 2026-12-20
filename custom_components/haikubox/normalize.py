@@ -38,6 +38,20 @@ def _parse_dt(value: Any) -> datetime | None:
     return dt
 
 
+_EARLIEST = datetime.min.replace(tzinfo=UTC)
+
+
+def _moment(value: Any) -> datetime:
+    """Sort and comparison key for an ISO timestamp: the moment it names.
+
+    Comparing the strings themselves goes wrong within a second: the API
+    leaves the fraction off when it's zero, and "…:44Z" sorts after
+    "…:44.5Z". A missing or unparseable value counts as the earliest moment,
+    so it sorts last newest-first.
+    """
+    return _parse_dt(value) or _EARLIEST
+
+
 def _filter_by_dt(raw: Any, threshold: datetime) -> list[dict[str, Any]]:
     """Return raw detection items whose `dt` is at or after the threshold.
 
@@ -89,7 +103,7 @@ def _latest_wav_by_species(raw: Any) -> dict[str, str]:
     """Map species code → the `wav` (presigned clip URL) of its most-recent
     detection in the raw payload. Per-species records resolve audio against
     this (their record is that species' latest detection)."""
-    out: dict[str, tuple[str, str]] = {}  # spCode → (dt, wav)
+    out: dict[str, tuple[datetime, str]] = {}  # spCode → (dt, wav)
     items = raw.get("detections", []) if isinstance(raw, dict) else []
     if not isinstance(items, list):
         return {}
@@ -100,7 +114,7 @@ def _latest_wav_by_species(raw: Any) -> dict[str, str]:
         wav = clip_ref(item)
         if not code or not wav or code == "soundscape":
             continue
-        dt = item.get("dt") or ""
+        dt = _moment(item.get("dt"))
         cur = out.get(code)
         if cur is None or dt > cur[0]:
             out[code] = (dt, wav)
@@ -404,5 +418,5 @@ def _build_recent_events(
             "yearly_rank": rank,
         })
 
-    events.sort(key=lambda e: e.get("last_seen") or "", reverse=True)
+    events.sort(key=lambda e: _moment(e.get("last_seen")), reverse=True)
     return events[:limit]

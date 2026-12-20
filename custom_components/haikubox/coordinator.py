@@ -6,7 +6,7 @@ import json
 import logging
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -85,6 +85,7 @@ from .normalize import (
     _first_seen_per_species,
     _latest_wav_by_species,
     _ml_url,
+    _moment,
     _normalise_detections,
     _parse_dt,
     _ranked,
@@ -219,6 +220,32 @@ def _ffmpeg_binary(hass: HomeAssistant) -> str | None:
         return which("ffmpeg")
 
 
+def _local_day(first_seen: str, tz: tzinfo | None) -> str | None:
+    """The box-local date of a first-seen value, as YYYY-MM-DD.
+
+    The log holds two kinds of value: box-local dates, from the history, and
+    UTC timestamps, from a live detection. A timestamp's own date is a day
+    ahead of the box's every evening west of UTC, so convert it. `tz` None
+    means the box's zone isn't known yet; use Home Assistant's, as the poll's
+    `today` does.
+    """
+    if len(first_seen) == 10:
+        return first_seen
+    moment = _parse_dt(first_seen)
+    if moment is None:
+        return None
+    local = moment.astimezone(tz) if tz else dt_util.as_local(moment)
+    return local.date().isoformat()
+
+class _BirdDaysCache(NamedTuple):
+    """`_bird_days` as last computed, with the inputs it was computed from."""
+
+    history: dict[str, dict[str, int]]  # the _daily_counts dict itself
+    history_len: int
+    codes: dict[str, str]  # the _sp_codes dict itself
+    codes_len: int
+    days: dict[str, dict[str, int]]
+
 class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Polls the Haikubox API and normalises the response for sensors."""
 
@@ -310,6 +337,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_seen: dict[str, str] = {}             # species → last_seen ISO
         self._baseline_items: list[dict[str, Any]] = []    # trailing-window baseline [{species, count, rank}]
         self._daily_counts: dict[str, dict[str, int]] = {}  # date_str → {species: count}, full lifetime
+        self._bird_days_cache: _BirdDaysCache | None = None
         self._stats_imported_date: date | None = None    # long-term statistics backfill, once per box-day
         self._backfill_complete: bool = False            # reached the pre-install 404 floor
         self._backfill_cursor: str | None = None         # oldest date the deep backfill has probed
@@ -521,7 +549,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._sci_names[sp] = d["scientific_name"]
                 sci_names_dirty = True
             ts = d.get("last_seen")
-            if ts and ts > self._last_seen.get(sp, ""):
+            if ts and _moment(ts) > _moment(self._last_seen.get(sp)):
                 self._last_seen[sp] = ts
                 last_seen_dirty = True
 
@@ -533,7 +561,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # _daily_counts every poll is wasted work once the store is stable.
         if daily_changed or not self._reconciled_once:
             live = {d["species"] for d in detections + bat_recent}
-            if self._reconcile_first_seen(today, live):
+            if self._reconcile_first_seen(today, box_tz, live):
                 seen_dirty = True
             self._reconciled_once = True
 
@@ -576,7 +604,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self._sci_names[sp] = d["scientific_name"]
                     sci_names_dirty = True
                 ts = d.get("last_seen")
-                if ts and ts > self._last_seen.get(sp, ""):
+                if ts and _moment(ts) > _moment(self._last_seen.get(sp)):
                     self._last_seen[sp] = ts
                     last_seen_dirty = True
                 # Prefer the actual earliest dt; fall back to last_seen
@@ -607,7 +635,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._sci_names[sp] = d["scientific_name"]
                 sci_names_dirty = True
             ts = d.get("last_seen")
-            if ts and ts > self._last_seen.get(sp, ""):
+            if ts and _moment(ts) > _moment(self._last_seen.get(sp)):
                 self._last_seen[sp] = ts
                 last_seen_dirty = True
             if fresh_install and sp not in self._seen_species:
@@ -647,11 +675,20 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if seen_dirty:
             await self._store.async_save(self._seen_species)
 
+        # Split today's counts (fetched at the top) now, so bat names learned
+        # from this poll's detections count.
+        today_species, today_bats = split_counts(today_all, self._is_bat)
+
         # rarest_species: species heard in the last 7 days, scored by the
-        # trailing-window rarity baseline. The 7-day set comes from the
-        # persisted daily_counts (completed days) plus today's live 24h list
-        # (so today counts before it's a completed day in the store).
-        seven_day_rare = self._build_rarest(daily_count, today)
+        # trailing-window rarity baseline: the completed days in the store
+        # plus today's counts. If today's counts couldn't be fetched, the 24h
+        # /detections sample stands in for them, so today's species still show.
+        seven_day_rare = self._build_rarest(
+            today_species
+            if today_ok
+            else {d["species"]: d.get("count", 0) for d in daily_count if d.get("species")},
+            today,
+        )
 
         # Notability: weighted blend of rarity_score (yearly-rank-derived,
         # stable across the day) and recency_score (linear decay over a 24h
@@ -760,9 +797,6 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._bat_support:
             self._fire_bat_events(bat_recent, newly_seen_bats, bat_events, prior_bat)
 
-        # Split today's counts (fetched at the top) now, so bat names learned
-        # from this poll's detections count.
-        today_species, today_bats = split_counts(today_all, self._is_bat)
         today_total = sum(today_species.values()) if today_ok else None
 
         # first_of_day comes from today's true counts, which are complete and
@@ -777,7 +811,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
 
         # Activity-vs-typical and new-species-momentum figures (store-only).
-        metrics = self._compute_window_metrics(today)
+        metrics = self._compute_window_metrics(today, box_tz)
         typical_daily = metrics["typical_daily"]
         latest_day_total = metrics["latest_day_total"]
         latest_day = metrics["latest_day_date"]
@@ -1019,7 +1053,13 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ]
         # Oldest first, by the newest sampled detection (close to the first one
         # for a species just heard); species with no sample last.
-        new.sort(key=lambda sp: ((by_species.get(sp) or {}).get("last_seen") or "~", sp))
+        no_sample = datetime.max.replace(tzinfo=UTC)
+        new.sort(
+            key=lambda sp: (
+                _parse_dt((by_species.get(sp) or {}).get("last_seen")) or no_sample,
+                sp,
+            )
+        )
 
         for sp in new:
             self._seen_today.add(sp)
@@ -1261,7 +1301,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # newest-first, capped — a corrupt/hand-edited store can't crash us.
         if isinstance(events, list):
             self._event_buffer = [e for e in events if isinstance(e, dict) and e.get("last_seen")]
-            self._event_buffer.sort(key=lambda e: e.get("last_seen") or "", reverse=True)
+            self._event_buffer.sort(key=lambda e: _moment(e.get("last_seen")), reverse=True)
             del self._event_buffer[LAST_DETECTION_EVENT_LIMIT:]
 
         if isinstance(by_class, dict):
@@ -1431,7 +1471,9 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
         return changed, ok
 
-    def _reconcile_first_seen(self, today: date, live: set[str]) -> bool:
+    def _reconcile_first_seen(
+        self, today: date, box_tz: tzinfo | None, live: set[str]
+    ) -> bool:
         """Reconcile the lifetime first-seen log against the TRUE per-day history.
 
         On its own `_seen_species` only records when the *integration* first
@@ -1452,14 +1494,22 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         days = self._daily_counts if self._bat_support else self._bird_days
         yesterday = (today - timedelta(days=1)).isoformat()
         changed = False
+        # Each logged species' first day, box-local (see _local_day), worked
+        # out once rather than per history row.
+        first_day: dict[str, str] = {}
         for day in sorted(days):
             for sp in days[day]:
                 prev = self._seen_species.get(sp)
                 if prev is None and day == yesterday and sp in live:
                     continue
-                if prev is None or day < prev[:10]:
-                    self._seen_species[sp] = day
-                    changed = True
+                if prev is not None:
+                    if sp not in first_day:
+                        first_day[sp] = _local_day(prev, box_tz) or prev[:10]
+                    if day >= first_day[sp]:
+                        continue
+                self._seen_species[sp] = day
+                first_day[sp] = day
+                changed = True
         return changed
 
     def _decide_bat_support(self) -> None:
@@ -1495,13 +1545,36 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _bird_days(self) -> dict[str, dict[str, int]]:
         """The per-day history without bat rows — what every bird figure
         reads. The stored history keeps the bats, so turning bat support on
-        later needs no re-download. Computed on each use (a few thousand rows,
-        a handful of times per poll), so it always reflects bat names learned
-        since."""
-        return {
+        later needs no re-download.
+
+        Filtering a four-year history takes 20-30 ms on a desktop machine
+        (more on a Raspberry Pi), and a poll reads this several times, so the
+        result is cached. It's rebuilt when the
+        history gains a day or the species-code map gains an entry (a newly
+        learned bat code can turn a name into a bat). Days are only ever
+        added, never edited in place, so the two lengths are enough to tell.
+        Callers must not modify the returned dict."""
+        cache = self._bird_days_cache
+        if (
+            cache is not None
+            and cache.history is self._daily_counts
+            and cache.history_len == len(self._daily_counts)
+            and cache.codes is self._sp_codes
+            and cache.codes_len == len(self._sp_codes)
+        ):
+            return cache.days
+        days = {
             day: {sp: c for sp, c in counts.items() if not self._is_bat(sp)}
             for day, counts in self._daily_counts.items()
         }
+        self._bird_days_cache = _BirdDaysCache(
+            self._daily_counts,
+            len(self._daily_counts),
+            self._sp_codes,
+            len(self._sp_codes),
+            days,
+        )
+        return days
 
     def _rebuild_baseline(self, today: date) -> None:
         """Aggregate the trailing RARITY_WINDOW_DAYS of daily counts into the
@@ -1535,7 +1608,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 existing.add(key)
                 added = True
         if added:
-            self._event_buffer.sort(key=lambda e: e.get("last_seen") or "", reverse=True)
+            self._event_buffer.sort(key=lambda e: _moment(e.get("last_seen")), reverse=True)
             del self._event_buffer[LAST_DETECTION_EVENT_LIMIT:]
         return added
 
@@ -1562,7 +1635,9 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         _apply_rarity_scores(view, self._baseline_ranks, self._baseline_species_count)
         return view
 
-    def _compute_window_metrics(self, today: date) -> dict[str, Any]:
+    def _compute_window_metrics(
+        self, today: date, box_tz: tzinfo | None
+    ) -> dict[str, Any]:
         """Activity-vs-typical and new-species-momentum figures, derived purely
         from the stored per-day counts and the first-seen log (no API calls).
 
@@ -1570,9 +1645,8 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         to the mean of completed days over the trailing ACTIVITY_BASELINE_DAYS,
         excluding zero/offline days — a stable full-day-vs-full-day ratio.
         Momentum counts species first heard in the last NEW_SPECIES_WINDOW_DAYS
-        and the gap since the most recent lifetime-first. first_seen values are
-        ISO strings (date or datetime); compared on the YYYY-MM-DD prefix
-        (lexicographic == chronological for ISO).
+        and the gap since the most recent lifetime-first, both on box-local
+        dates (see _local_day), like `today`.
         """
         today_str = today.isoformat()
         baseline_cutoff = (today - timedelta(days=ACTIVITY_BASELINE_DAYS)).isoformat()
@@ -1591,7 +1665,9 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         new_cutoff = (today - timedelta(days=new_days)).isoformat()
         first_seen_dates = [
-            fs[:10] for sp, fs in self._seen_species.items() if fs and not self._is_bat(sp)
+            day
+            for sp, fs in self._seen_species.items()
+            if fs and not self._is_bat(sp) and (day := _local_day(fs, box_tz))
         ]
         new_species_window = sum(1 for fs in first_seen_dates if fs >= new_cutoff)
         days_since_new: int | None = None
@@ -1610,22 +1686,20 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
 
     def _build_rarest(
-        self, daily_count: list[dict[str, Any]], today: date
+        self, today_counts: dict[str, int], today: date
     ) -> list[dict[str, Any]]:
         """Species heard in the last 7 days, scored by the trailing-window
-        rarity baseline, rarest first. The 7-day set is the persisted completed
-        days plus today's live 24h list (so today counts before it lands in the
-        store as a completed day)."""
+        rarity baseline, rarest first. The 7 days are the completed days in
+        the store plus today, whose bird counts the caller passes (today isn't
+        a completed day yet)."""
         cutoff = (today - timedelta(days=6)).isoformat()  # 7 days incl. today
         counts7: dict[str, int] = {}
         for date_str, counts in self._bird_days.items():
             if date_str >= cutoff:
                 for sp, c in counts.items():
                     counts7[sp] = counts7.get(sp, 0) + int(c)
-        for d in daily_count:
-            sp = d.get("species")
-            if sp:
-                counts7[sp] = counts7.get(sp, 0) + int(d.get("count", 0))
+        for sp, c in today_counts.items():
+            counts7[sp] = counts7.get(sp, 0) + int(c)
 
         denom = max(self._baseline_species_count, 1)
         out: list[dict[str, Any]] = []
@@ -1722,7 +1796,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # listed here.
         sorted_items = sorted(
             ((sp, fs) for sp, fs in self._seen_species.items() if not self._is_bat(sp)),
-            key=lambda kv: kv[1] or "",
+            key=lambda kv: _moment(kv[1]),
             reverse=True,
         )[:NEW_SPECIES_HISTORY_LIMIT]
         denom = max(self._baseline_species_count, 1)
@@ -1770,7 +1844,7 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "rarity_score": round(rank / denom, 4),
                 "yearly_rank": rank,
             })
-        result.sort(key=lambda x: x.get("last_seen") or "", reverse=True)
+        result.sort(key=lambda x: _moment(x.get("last_seen")), reverse=True)
         return result
 
     # ------------------------------------------------------------------
