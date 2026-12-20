@@ -59,7 +59,7 @@ The real coordinator `__init__` sets up an aiohttp session, eight `Store` object
 
 ### Card JavaScript tests
 
-`tests/js/` tests the card modules: defining their elements again when HA's scoped registry polyfill replaces the registry, the guards against being loaded twice, and card-picker suggestions. They use Node's built-in test runner (Node 22 or newer) and have no dependencies, so there's nothing to install:
+`tests/js/` tests the card modules: defining their elements again when HA's scoped registry polyfill replaces the registry, the guards against being loaded twice, card-picker suggestions, and what the cards render. The render tests give each card a stub shadow root that only records its `innerHTML`, so they check the HTML, not layout or event wiring. They use Node's built-in test runner (Node 22 or newer) and have no dependencies, so there's nothing to install:
 
 ```bash
 node --test "tests/js/*.test.mjs"
