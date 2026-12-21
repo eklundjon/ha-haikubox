@@ -53,7 +53,7 @@ class _Session:
         self._exc = exc
         self.calls: list[tuple[str, dict | None]] = []
 
-    def get(self, url, params=None):
+    def get(self, url, params=None, timeout=None):
         self.calls.append((url, params))
         if self._exc is not None:
             raise self._exc
