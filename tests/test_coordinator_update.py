@@ -34,8 +34,16 @@ from custom_components.haikubox.sensor import (
 
 from .coordinator_helpers import add_entry, make_coordinator
 
-_NOW = datetime.now(UTC)
+# A fixed clock, 18:00 UTC (midday across the Americas, clear of both UTC and
+# local midnight): the coordinator reads the clock, so a run that straddled
+# midnight used to count a day off from these fixtures.
+_NOW = datetime(2026, 6, 15, 18, 0, tzinfo=UTC)
 _TODAY = _NOW.date()
+
+
+@pytest.fixture(autouse=True)
+def _frozen_clock(freezer) -> None:
+    freezer.move_to(_NOW)
 
 
 def _iso(minutes_ago: int) -> str:
