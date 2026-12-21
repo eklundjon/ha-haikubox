@@ -98,6 +98,20 @@ entities:
   - haikubox:box_<serial>_daily_detections
 ```
 
+## Tested with
+
+These boxes have been polled continuously on the author's Home Assistant (checked December 2026). The hardware type and firmware are what Haikubox reports for each box.
+
+| Box | Hardware, firmware | Whose | What's verified |
+|---|---|---|---|
+| 16-character serial | `haikubox`, 2.21 | the author's | every bird feature |
+| 12-character serial | `hp`, 6.3.1EN260527 | a family member's, shared | every bird feature |
+| 12-character serial, birds and bats | not known | a nature center's, public | bats (October 2026) |
+
+The two serial formats behave the same in the integration. Their recordings come from different hosts (a 12-character box's is a 30-second clip that contains the detection), and the play button handles both. Only a bird-and-bat box reports bats, and only with **Bat support** ticked.
+
+Any other Haikubox should work as long as it's shared, since every box answers the same public API. If yours doesn't, please [open an issue](https://github.com/eklundjon/ha-haikubox/issues) with its diagnostics attached.
+
 ## Documentation
 
 | Topic | Doc |
