@@ -17,8 +17,18 @@ from custom_components.haikubox.const import (
 from .coordinator_helpers import add_entry, make_coordinator
 
 SERIAL = "TESTSERIAL"
-_NOW = datetime.now(UTC)
+# A fixed clock, 18:00 UTC (midday across the Americas, clear of both UTC and
+# local midnight): the coordinator reads the clock, so a run that straddled
+# midnight used to count a day off from these fixtures.
+_NOW = datetime(2026, 6, 15, 18, 0, tzinfo=UTC)
 _TODAY = _NOW.date()
+
+
+@pytest.fixture(autouse=True)
+def _frozen_clock(freezer, monkeypatch) -> None:
+    freezer.move_to(_NOW)
+    # The backfill's pause between day fetches would never end on a frozen clock.
+    monkeypatch.setattr("custom_components.haikubox.coordinator.BACKFILL_REQUEST_DELAY", 0)
 
 
 def _iso(minutes_ago: int) -> str:

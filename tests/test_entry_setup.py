@@ -30,8 +30,16 @@ from custom_components.haikubox.image_cache import ImageCache
 from .ha_compat import MockConfigEntry
 
 SERIAL = "100000003d7c9f2b"
-_NOW = datetime.now(UTC)
+# A fixed clock, 18:00 UTC (midday across the Americas, clear of both UTC and
+# local midnight): the coordinator reads the clock, so a run that straddled
+# midnight used to count a day off from these fixtures.
+_NOW = datetime(2026, 6, 15, 18, 0, tzinfo=UTC)
 _TODAY = _NOW.date()
+
+
+@pytest.fixture(autouse=True)
+def _frozen_clock(freezer) -> None:
+    freezer.move_to(_NOW)
 
 
 def _iso(minutes_ago: int) -> str:
@@ -173,15 +181,22 @@ async def test_entry_setup_without_ffmpeg(hass: HomeAssistant) -> None:
 
 
 async def test_daily_counts_store_serializes_off_loop(hass: HomeAssistant) -> None:
-    """The large per-day history store serializes off the event loop where Home
-    Assistant supports it (2025.12+); the other stores keep the default."""
-    entry = await _setup_entry(hass)
-    coordinator = entry.runtime_data
-    if "serialize_in_event_loop" in inspect.signature(Store.__init__).parameters:
-        assert coordinator._daily_store._serialize_in_event_loop is False
-        assert coordinator._store._serialize_in_event_loop is True
-    else:
-        assert not hasattr(coordinator._daily_store, "_serialize_in_event_loop")
+    """The large per-day history store asks to serialize off the event loop
+    where Home Assistant supports it (2025.12+); the other stores keep the
+    default."""
+    kwargs_by_store: dict[str, dict] = {}
+
+    def spy(hass_, version, key, **kwargs):
+        kwargs_by_store[key.rsplit(".", 1)[-1]] = kwargs
+        return Store(hass_, version, key, **kwargs)
+
+    with patch("custom_components.haikubox.coordinator.Store", side_effect=spy):
+        await _setup_entry(hass)
+    off_loop = "serialize_in_event_loop" in inspect.signature(Store.__init__).parameters
+    assert kwargs_by_store["daily_counts"] == (
+        {"serialize_in_event_loop": False} if off_loop else {}
+    )
+    assert kwargs_by_store["seen_species"] == {}
 
 
 _BAT_UNIQUE_IDS = {
