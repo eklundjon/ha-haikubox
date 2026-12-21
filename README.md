@@ -129,11 +129,10 @@ See [docs/troubleshooting.md](https://github.com/eklundjon/ha-haikubox/blob/main
 1. Go to **Settings → Devices & services → Haikubox** and delete each box's entry (**⋮ → Delete**).
 2. Remove the integration's files: open Haikubox in the Marketplace (or HACS), remove it, and restart Home Assistant.
 
-Deleting a box removes its device and sensors, its saved state (`config/.storage/haikubox.<serial>.*`) and its saved call recordings. Deleting the last box also removes the photo cache (`config/.haikubox_cache`) and the cards' dashboard resources.
+Deleting a box removes its device and sensors, its saved state (`config/.storage/haikubox.<serial>.*`), its saved call recordings and its long-term statistics (`haikubox:box_<serial>_daily_detections` and `_daily_species`). Adding the box again rebuilds its history from the Haikubox API. Deleting the last box also removes the photo cache (`config/.haikubox_cache`) and the cards' dashboard resources.
 
 What stays:
 
-- The long-term statistics (`haikubox:box_<serial>_daily_detections` and `_daily_species`) stay in the recorder database. The integration doesn't delete them.
 - Dashboard cards that use `custom:haikubox-bird-card` or `custom:haikubox-bird-list-card` show an error until you take them off the dashboard.
 - Blueprints you imported, and automations made from them.
 
