@@ -8,11 +8,38 @@ this module doesn't pull in recorder internals unless a backfill actually runs.
 from __future__ import annotations
 
 from datetime import date, datetime, tzinfo
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
+
+if TYPE_CHECKING:
+    from homeassistant.components.recorder.models import StatisticMetaData
+
+
+def _statistic_ids(serial: str) -> tuple[str, str]:
+    """The box's detections and species statistic IDs. statistic_id must be
+    lowercase (like an entity_id); some serials are uppercase hex (e.g.
+    348518979FA0), which valid_statistic_id rejects."""
+    sid = serial.lower()
+    return f"{DOMAIN}:box_{sid}_daily_detections", f"{DOMAIN}:box_{sid}_daily_species"
+
+
+def _metadata(**fields: Any) -> StatisticMetaData:
+    """StatisticMetaData with only the keys this Home Assistant's recorder takes.
+
+    `unit_class` is required on current versions (leaving it out warns and
+    breaks in 2026.11), but the recorder in 2025.4, the oldest supported,
+    rejects it and drops the whole import.
+    """
+    from homeassistant.components.recorder.models import (  # noqa: PLC0415
+        StatisticMetaData,
+    )
+
+    keys = StatisticMetaData.__required_keys__ | StatisticMetaData.__optional_keys__
+    return StatisticMetaData(**{k: v for k, v in fields.items() if k in keys})
 
 
 async def async_import_history_statistics(
@@ -32,15 +59,12 @@ async def async_import_history_statistics(
     from homeassistant.components.recorder.models import (  # noqa: PLC0415
         StatisticData,
         StatisticMeanType,
-        StatisticMetaData,
     )
     from homeassistant.components.recorder.statistics import (  # noqa: PLC0415
         async_add_external_statistics,
     )
 
-    # statistic_id must be lowercase (like an entity_id); some serials are
-    # uppercase hex (e.g. 348518979FA0) → valid_statistic_id rejects them.
-    sid = serial.lower()
+    detections_id, species_id = _statistic_ids(serial)
     det_stats: list[StatisticData] = []
     sp_stats: list[StatisticData] = []
     cumulative = 0.0
@@ -68,12 +92,12 @@ async def async_import_history_statistics(
 
     async_add_external_statistics(
         hass,
-        StatisticMetaData(
+        _metadata(
             has_sum=True,
             mean_type=StatisticMeanType.NONE,
             name=f"{device_name} daily detections",
             source=DOMAIN,
-            statistic_id=f"{DOMAIN}:box_{sid}_daily_detections",
+            statistic_id=detections_id,
             unit_of_measurement="detections",
             unit_class=None,
         ),
@@ -81,12 +105,12 @@ async def async_import_history_statistics(
     )
     async_add_external_statistics(
         hass,
-        StatisticMetaData(
+        _metadata(
             has_sum=False,
             mean_type=StatisticMeanType.ARITHMETIC,
             name=f"{device_name} daily species",
             source=DOMAIN,
-            statistic_id=f"{DOMAIN}:box_{sid}_daily_species",
+            statistic_id=species_id,
             unit_of_measurement="species",
             unit_class=None,
         ),

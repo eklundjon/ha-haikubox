@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
+from datetime import UTC
 from unittest.mock import patch
 
+import pytest
 from homeassistant.core import HomeAssistant
+
+from custom_components.haikubox.statistics import async_import_history_statistics
 
 from .coordinator_helpers import make_coordinator
 
@@ -47,3 +52,41 @@ async def test_noop_when_no_history(hass: HomeAssistant) -> None:
     with patch(_ADD_STATS) as mock_add:
         await c._import_history_statistics()
     mock_add.assert_not_called()
+
+
+async def _drain(recorder) -> None:
+    """Wait until the recorder has run every task queued so far.
+
+    Its own async_block_till_done can return while the thread is still running
+    a task it has taken off the queue, so queue an empty clear behind them and
+    wait for that to finish.
+    """
+    done = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    recorder.async_clear_statistics([], on_done=lambda: loop.call_soon_threadsafe(done.set))
+    await done.wait()
+
+
+@pytest.fixture
+def mock_recorder_before_hass(async_test_recorder) -> None:
+    """Prepare the recorder's database before `hass` exists, as recorder_mock
+    needs (the suite's autouse fixtures would otherwise set up `hass` first)."""
+
+
+async def test_import_reaches_a_real_recorder(recorder_mock, hass: HomeAssistant) -> None:
+    """The import lands in a real recorder on every supported version (2025.4's
+    rejects `unit_class`, which used to drop the whole import)."""
+    from homeassistant.components.recorder.statistics import (  # noqa: PLC0415
+        list_statistic_ids,
+    )
+
+    await async_import_history_statistics(
+        hass, "10000000A684860E", "Bird Shazam", {"2026-05-30": {"Robin": 5}}, UTC
+    )
+    await _drain(recorder_mock)
+
+    rows = await recorder_mock.async_add_executor_job(list_statistic_ids, hass)
+    assert {row["statistic_id"] for row in rows} == {
+        "haikubox:box_10000000a684860e_daily_detections",
+        "haikubox:box_10000000a684860e_daily_species",
+    }
