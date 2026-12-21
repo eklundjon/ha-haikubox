@@ -122,6 +122,30 @@ def _update_failed(
     return UpdateFailed(**kwargs)
 
 
+class _FetchLog:
+    """Logs the best-effort fetches' failures once per outage.
+
+    A fetch that fails keeps being retried on every poll. Warn on its first
+    failure, log the repeats at debug, and say when it works again, so an
+    outage logs a pair of lines per fetch rather than one per poll.
+    """
+
+    def __init__(self) -> None:
+        self._failing: set[str] = set()
+
+    def failed(self, what: str, err: Exception) -> None:
+        if what in self._failing:
+            _LOGGER.debug("Still could not fetch %s: %s", what, err)
+            return
+        self._failing.add(what)
+        _LOGGER.warning("Could not fetch %s: %s", what, err)
+
+    def succeeded(self, what: str) -> None:
+        if what in self._failing:
+            self._failing.discard(what)
+            _LOGGER.info("Fetched %s again", what)
+
+
 # Store(serialize_in_event_loop=False) serializes on a worker thread (Home
 # Assistant 2025.12+). Older versions don't accept the argument, so check once.
 _STORE_OFF_LOOP_KWARGS = (
@@ -329,6 +353,8 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._events_store     = Store(hass, _STORE_VERSION, f"{DOMAIN}.{serial}.recent_events")
         self._by_class_store   = Store(hass, _STORE_VERSION, f"{DOMAIN}.{serial}.last_by_class")
         self._seen_today_store = Store(hass, _STORE_VERSION, f"{DOMAIN}.{serial}.seen_today")
+        # Which best-effort fetches are failing, so each logs once per outage.
+        self._fetch_log = _FetchLog()
 
         # In-memory store state
         self._seen_species: dict[str, str] = {}          # species → first_seen ISO
@@ -429,9 +455,11 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         try:
             today_all = await self._api.fetch_daily_count(today.isoformat()) or {}
         except HaikuboxApiError as err:
-            _LOGGER.warning("Could not fetch today's daily count: %s", err)
+            self._fetch_log.failed("today's daily count", err)
             today_all = {}
             today_ok = False
+        else:
+            self._fetch_log.succeeded("today's daily count")
 
         # Keep the per-day counts store fresh (fetch newly-completed days +
         # a throttled chunk of historical backfill), then rebuild the rarity
@@ -1448,11 +1476,10 @@ class HaikuboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # natural backoff. The floor count is untouched, so a transient
             # failure can't end the backfill early. The baseline is then
             # rebuilt from the saved history.
-            _LOGGER.warning(
-                "Could not fetch daily counts, pausing the backfill until the next poll: %s",
-                err,
-            )
+            self._fetch_log.failed("daily counts for the history backfill", err)
             ok = False
+        else:
+            self._fetch_log.succeeded("daily counts for the history backfill")
         finally:
             if changed:
                 # The store serializes on a worker thread while the loop runs

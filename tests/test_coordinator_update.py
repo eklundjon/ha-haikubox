@@ -8,6 +8,7 @@ pure-rarity notability (weight 100) so the result doesn't depend on "now".
 from __future__ import annotations
 
 import inspect
+import logging
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -428,7 +429,7 @@ class _RoutedSession:
     def __init__(self, answer) -> None:
         self._answer = answer
 
-    def get(self, url, params=None):
+    def get(self, url, params=None, timeout=None):
         return self._answer(url, params or {})
 
 
@@ -462,3 +463,37 @@ async def test_timeout_in_a_side_fetch_doesnt_fail_the_poll(
         assert data["today_total"] == sum(_TODAY_COUNTS.values())
         assert timeout_day not in c._daily_counts  # asked again next poll
     assert data["rarest_species"][0]["species"] == "Barred Owl"
+
+
+async def test_failing_daily_count_warns_once_and_logs_the_recovery(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Today's counts failing on every poll of an outage warn once, then log at
+    debug until a poll gets them again, which is logged once."""
+    c = make_coordinator(hass, options={CONF_NOTABLE_RARITY_WEIGHT: 100})
+    _seed_history(c)
+    failing = True
+
+    def answer(url, params):
+        if url.endswith("/detections"):
+            return _JsonResp(_DETECTIONS)
+        if failing:
+            raise TimeoutError
+        return _JsonResp([{"bird": sp, "count": n} for sp, n in _TODAY_COUNTS.items()])
+
+    c._api = HaikuboxApiClient(_RoutedSession(answer), c.serial)
+    c._api._box_tz = UTC
+    caplog.set_level(logging.DEBUG, logger="custom_components.haikubox")
+
+    def _count(level: int, text: str) -> int:
+        return sum(r.levelno == level and text in r.getMessage() for r in caplog.records)
+
+    for _ in range(3):
+        await c._async_update_data()
+    assert _count(logging.WARNING, "Could not fetch today's daily count") == 1
+    assert _count(logging.DEBUG, "Still could not fetch today's daily count") == 2
+
+    failing = False
+    await c._async_update_data()
+    await c._async_update_data()
+    assert _count(logging.INFO, "Fetched today's daily count again") == 1

@@ -19,6 +19,12 @@ from homeassistant.util import dt as dt_util
 
 from .const import API_BASE
 
+# Per request. Home Assistant's shared session waits up to 5 minutes, so a
+# server that accepted the connection and then stalled held the poll (or the
+# setup step) that long. The slowest real request, 24 hours of detections,
+# took about 2 s (2026-12-20), so this leaves wide margin.
+REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=60)
+
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -85,7 +91,9 @@ async def async_get_device_info(hass: HomeAssistant, serial: str) -> dict | None
     """
     session = async_get_clientsession(hass)
     try:
-        async with session.get(f"{API_BASE}/haikubox/{serial}") as resp:
+        async with session.get(
+            f"{API_BASE}/haikubox/{serial}", timeout=REQUEST_TIMEOUT
+        ) as resp:
             if resp.status != 200:
                 return None
             info = await resp.json()
@@ -117,12 +125,13 @@ class HaikuboxApiClient:
         """GET `path` and return the decoded JSON (None for an empty body), or
         _NOT_FOUND for a 404 when `allow_404`.
 
-        Raises HaikuboxApiError for a transport failure, a timeout (Home
-        Assistant's shared session gives up only after 5 minutes), an error
-        status, or a body that doesn't parse.
+        Raises HaikuboxApiError for a transport failure, a timeout
+        (REQUEST_TIMEOUT), an error status, or a body that doesn't parse.
         """
         try:
-            async with self._session.get(f"{API_BASE}{path}", params=params) as resp:
+            async with self._session.get(
+                f"{API_BASE}{path}", params=params, timeout=REQUEST_TIMEOUT
+            ) as resp:
                 if allow_404 and resp.status == 404:
                     return _NOT_FOUND
                 resp.raise_for_status()
