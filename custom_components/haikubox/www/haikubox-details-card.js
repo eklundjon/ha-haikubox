@@ -555,6 +555,12 @@ class HaikuboxBirdListCard extends HTMLElement {
   _itemHtml(item, i) {
     const open = this._isOpen(item);
     const t = this._relativeTime(item.last_seen);
+    // A per-event list (last detection) can repeat a species, and those rows
+    // look identical, so every compact row shows when it was heard. Lists of
+    // one row per species leave the time to the detail view.
+    const when = t && this._repeated?.size
+      ? `<div class="when" data-last-seen="${_esc(item.last_seen)}">${_esc(t)}</div>`
+      : "";
     return `
                 <div class="item${open ? " is-open" : ""}" data-idx="${i}" role="button" tabindex="0" aria-expanded="${open ? "true" : "false"}">
                   <div class="compact">
@@ -566,6 +572,7 @@ class HaikuboxBirdListCard extends HTMLElement {
                       <div class="name">${_esc(item.species)}</div>
                       ${item.scientific_name ? `<div class="sub">${_esc(item.scientific_name)}</div>` : ""}
                     </div>
+                    ${when}
                     ${this._linksBlock(item, { ebird: this._config.show_ebird, aab: this._config.show_allaboutbirds, ml: this._config.show_macaulay }, "row-links")}
                   </div>
                   <div class="detail">
@@ -764,13 +771,21 @@ class HaikuboxBirdListCard extends HTMLElement {
           text-overflow: ellipsis;
         }
 
+        .when {
+          flex-shrink: 0;
+          font-size: 0.78em;
+          color: var(--secondary-text-color);
+          white-space: nowrap;
+        }
+
         /* Row density — scales the compact view. Default (small) matches
            the CSS above; medium/large grow photo, padding, and text. */
         .list.size-medium .compact { gap: 14px; padding: 9px 16px; }
         .list.size-medium .thumb,
         .list.size-medium .thumb-placeholder { width: 56px; height: 56px; }
         .list.size-medium .name { font-size: 1.15em; }
-        .list.size-medium .sub { font-size: 0.92em; }
+        .list.size-medium .sub,
+        .list.size-medium .when { font-size: 0.92em; }
         .list.size-medium .rank { font-size: 1.15em; }
         .list.size-medium .detail-name { font-size: 1.25em; }
         .list.size-medium .detail-sci { font-size: 1em; }
@@ -779,7 +794,8 @@ class HaikuboxBirdListCard extends HTMLElement {
         .list.size-large .thumb,
         .list.size-large .thumb-placeholder { width: 76px; height: 76px; }
         .list.size-large .name { font-size: 1.45em; }
-        .list.size-large .sub { font-size: 1.1em; }
+        .list.size-large .sub,
+        .list.size-large .when { font-size: 1.1em; }
         .list.size-large .rank { font-size: 1.45em; }
         .list.size-large .detail-name { font-size: 1.55em; }
         .list.size-large .detail-sci { font-size: 1.2em; }

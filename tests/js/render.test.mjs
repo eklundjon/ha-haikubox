@@ -179,3 +179,34 @@ test("a species' row stays open when it's heard again", async () => {
 
   assert.deepEqual(openRows(card), [1]);
 });
+
+const compactTimes = (card) =>
+  [...card.shadowRoot.innerHTML.matchAll(/<div class="when" data-last-seen="([^"]*)">/g)].map(
+    (m) => m[1],
+  );
+
+test("every compact row shows its time when a species repeats", async () => {
+  const Card = await listCard();
+  const card = new Card();
+  card.setConfig({ entity: ENTITY });
+  const times = ["2026-12-19T11:30:00Z", "2026-12-19T11:20:00Z", "2026-12-19T11:10:00Z"];
+  card.hass = hass([
+    record("Northern Mockingbird", times[0]),
+    record("Blue Jay", times[1]),
+    record("Northern Mockingbird", times[2]),
+  ]);
+
+  assert.deepEqual(compactTimes(card), times);
+});
+
+test("compact rows leave the time out when every species is listed once", async () => {
+  const Card = await listCard();
+  const card = new Card();
+  card.setConfig({ entity: ENTITY });
+  card.hass = hass([
+    record("Northern Mockingbird", "2026-12-19T11:30:00Z"),
+    record("Blue Jay", "2026-12-19T11:20:00Z"),
+  ]);
+
+  assert.deepEqual(compactTimes(card), []);
+});
