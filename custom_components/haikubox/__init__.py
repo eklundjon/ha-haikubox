@@ -23,6 +23,7 @@ from .const import (
 )
 from .coordinator import HaikuboxConfigEntry, HaikuboxCoordinator
 from .legacy_card_loader import async_remove_legacy_card_loader
+from .statistics import async_clear_history_statistics
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -227,11 +228,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: HaikuboxConfigEntry) ->
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: HaikuboxConfigEntry) -> None:
-    """Clean up a removed box's on-disk state.
+    """Clean up a removed box's on-disk state and long-term statistics.
 
-    Removes this box's per-serial `.storage` files and its namespaced audio
-    cache (`config/.haikubox_cache/audio/<serial>/`) — both are box-specific, so
-    they're safe to delete regardless of other boxes. The image cache
+    Removes this box's per-serial `.storage` files, its namespaced audio cache
+    (`config/.haikubox_cache/audio/<serial>/`) and its two long-term statistics,
+    all box-specific, so they're safe to delete regardless of other boxes. The image cache
     (`config/.haikubox_cache/*.jpeg`) holds global Haikubox assets shared by every box,
     so the whole cache dir is removed only once no Haikubox entries remain — by
     the time this runs HA has already dropped the entry being removed, so an
@@ -240,6 +241,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: HaikuboxConfigEntry) ->
     """
     serial = entry.data[CONF_SERIAL]
     await HaikuboxCoordinator.async_remove_stores(hass, serial)
+    async_clear_history_statistics(hass, serial)
 
     # Per-box audio cache. ignore_errors=True: the dir may not exist (audio
     # never enabled) and a stray unremovable file shouldn't fail removal.

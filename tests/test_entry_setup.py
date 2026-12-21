@@ -153,11 +153,14 @@ async def test_remove_entry_cleans_storage(hass: HomeAssistant, hass_storage) ->
     prefix = f"{DOMAIN}.{SERIAL}."
     assert [k for k in hass_storage if k.startswith(prefix)]  # stores persisted
 
-    await hass.config_entries.async_remove(entry.entry_id)
-    await hass.async_block_till_done()
+    with patch("custom_components.haikubox.async_clear_history_statistics") as clear:
+        await hass.config_entries.async_remove(entry.entry_id)
+        await hass.async_block_till_done()
 
-    # async_remove_entry removed this box's per-serial stores
+    # async_remove_entry removed this box's per-serial stores, and its
+    # long-term statistics.
     assert not [k for k in hass_storage if k.startswith(prefix)]
+    clear.assert_called_once_with(hass, SERIAL)
 
 
 async def test_entry_setup_without_ffmpeg(hass: HomeAssistant) -> None:

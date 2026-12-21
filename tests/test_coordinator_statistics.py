@@ -9,7 +9,10 @@ from unittest.mock import patch
 import pytest
 from homeassistant.core import HomeAssistant
 
-from custom_components.haikubox.statistics import async_import_history_statistics
+from custom_components.haikubox.statistics import (
+    async_clear_history_statistics,
+    async_import_history_statistics,
+)
 
 from .coordinator_helpers import make_coordinator
 
@@ -73,20 +76,41 @@ def mock_recorder_before_hass(async_test_recorder) -> None:
     needs (the suite's autouse fixtures would otherwise set up `hass` first)."""
 
 
-async def test_import_reaches_a_real_recorder(recorder_mock, hass: HomeAssistant) -> None:
-    """The import lands in a real recorder on every supported version (2025.4's
-    rejects `unit_class`, which used to drop the whole import)."""
+async def test_import_and_clear_against_a_real_recorder(
+    recorder_mock, hass: HomeAssistant
+) -> None:
+    """The import reaches a real recorder on every supported version (2025.4's
+    rejected `unit_class`), and the clear removes one box's statistics and
+    leaves another's."""
     from homeassistant.components.recorder.statistics import (  # noqa: PLC0415
         list_statistic_ids,
     )
 
-    await async_import_history_statistics(
-        hass, "10000000A684860E", "Bird Shazam", {"2026-05-30": {"Robin": 5}}, UTC
-    )
+    for serial in ("10000000A684860E", "348518979fa0"):
+        await async_import_history_statistics(
+            hass, serial, "Bird Shazam", {"2026-05-30": {"Robin": 5}}, UTC
+        )
     await _drain(recorder_mock)
 
-    rows = await recorder_mock.async_add_executor_job(list_statistic_ids, hass)
-    assert {row["statistic_id"] for row in rows} == {
+    async def _ids() -> set[str]:
+        rows = await recorder_mock.async_add_executor_job(list_statistic_ids, hass)
+        return {row["statistic_id"] for row in rows}
+
+    assert await _ids() == {
         "haikubox:box_10000000a684860e_daily_detections",
         "haikubox:box_10000000a684860e_daily_species",
+        "haikubox:box_348518979fa0_daily_detections",
+        "haikubox:box_348518979fa0_daily_species",
     }
+
+    async_clear_history_statistics(hass, "10000000A684860E")
+    await _drain(recorder_mock)
+    assert await _ids() == {
+        "haikubox:box_348518979fa0_daily_detections",
+        "haikubox:box_348518979fa0_daily_species",
+    }
+
+
+def test_clear_without_recorder_is_a_noop(hass: HomeAssistant) -> None:
+    assert "recorder" not in hass.config.components
+    async_clear_history_statistics(hass, "10000000A684860E")

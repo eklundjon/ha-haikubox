@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import date, datetime, tzinfo
 from typing import TYPE_CHECKING, Any
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
@@ -40,6 +40,20 @@ def _metadata(**fields: Any) -> StatisticMetaData:
 
     keys = StatisticMetaData.__required_keys__ | StatisticMetaData.__optional_keys__
     return StatisticMetaData(**{k: v for k, v in fields.items() if k in keys})
+
+
+@callback
+def async_clear_history_statistics(hass: HomeAssistant, serial: str) -> None:
+    """Delete a box's long-term statistics, if the recorder is running.
+
+    Called when the entry is removed. Re-adding the box rebuilds them from its
+    backfilled history.
+    """
+    if "recorder" not in hass.config.components:
+        return
+    from homeassistant.components.recorder import get_instance  # noqa: PLC0415
+
+    get_instance(hass).async_clear_statistics(list(_statistic_ids(serial)))
 
 
 async def async_import_history_statistics(
